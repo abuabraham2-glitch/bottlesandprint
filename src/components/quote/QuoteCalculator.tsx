@@ -149,19 +149,19 @@ export default function QuoteCalculator() {
 
       {/* Totals */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div className="rounded-xl border-[1.5px] border-border-mid p-4">
-          <p className="text-xs text-muted-foreground">First order</p>
-          <p className="text-2xl font-bold text-foreground mt-1">
+        <div className="rounded-xl bg-warning/10 p-4">
+          <p className="text-xs text-warning">First order</p>
+          <p className="text-2xl font-bold text-warning mt-1">
             {result.firstOrderTotal === null ? "Custom" : money(result.firstOrderTotal)}
           </p>
-          <p className="text-xs text-muted-foreground mt-1">includes film and screens</p>
+          <p className="text-xs text-warning/80 mt-1">includes film and screens</p>
         </div>
-        <div className="rounded-xl border-[1.5px] border-border-mid p-4">
-          <p className="text-xs text-muted-foreground">Repeat order</p>
-          <p className="text-2xl font-bold text-foreground mt-1">
+        <div className="rounded-xl bg-success/10 p-4">
+          <p className="text-xs text-success">Repeat order</p>
+          <p className="text-2xl font-bold text-success mt-1">
             {result.repeatOrderTotal === null ? "Custom" : money(result.repeatOrderTotal)}
           </p>
-          <p className="text-xs text-muted-foreground mt-1">setup and print only</p>
+          <p className="text-xs text-success/80 mt-1">setup and print only</p>
         </div>
       </div>
 
@@ -196,7 +196,7 @@ export default function QuoteCalculator() {
         </div>
 
         {result.vendorNote ? (
-          <p className="text-sm text-muted-foreground">{result.vendorNote}</p>
+          <p className="text-sm text-destructive">{result.vendorNote}</p>
         ) : result.repeatProfit === null ? (
           <p className="text-sm text-muted-foreground">Custom quote — price by hand.</p>
         ) : (
