@@ -270,6 +270,7 @@ export default function QuoteBuilder() {
             "Generate Quote"
           )}
         </Button>
+        </div>
       </div>
     </div>
   );
