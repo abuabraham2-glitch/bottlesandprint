@@ -112,9 +112,39 @@ export default function QuoteBuilder() {
         <div>
           <h1 className="text-2xl font-bold text-foreground">Quote Builder</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Paste notes, type details, or drop a file to generate a quote.
+            {mode === "generate"
+              ? "Paste notes, type details, or drop a file to generate a quote."
+              : "Run quick numbers before you quote. Nothing here is saved."}
           </p>
         </div>
+
+        {/* Mode toggle */}
+        <div className="flex gap-1 p-1 rounded-[10px] bg-muted">
+          {([
+            ["generate", "Generate quote"],
+            ["calculator", "Quote Calculator"],
+          ] as const).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setMode(value)}
+              className={`flex-1 py-2 text-sm rounded-[8px] transition-colors ${
+                mode === value
+                  ? "bg-card text-foreground font-semibold shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className={mode === "calculator" ? "" : "hidden"}>
+          <QuoteCalculator />
+        </div>
+
+        <div className={mode === "generate" ? "space-y-8" : "hidden"}>
+
 
         {/* Client Info */}
         <section className="space-y-3">
