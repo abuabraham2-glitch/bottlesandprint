@@ -22,6 +22,7 @@ export default function QuoteBuilder() {
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState<"idle" | "success" | "error">("idle");
   const [dragOver, setDragOver] = useState(false);
+  const [mode, setMode] = useState<"generate" | "calculator">("generate");
 
   const handleFile = (f: File | null) => {
     if (!f) return;
