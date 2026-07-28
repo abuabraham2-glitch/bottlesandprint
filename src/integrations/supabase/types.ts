@@ -437,6 +437,7 @@ export type Database = {
           deleted_at: string | null
           direction: string | null
           draft_response: string | null
+          followup_prompt_dismissed: boolean
           from_email: string | null
           from_name: string | null
           gmail_id: string | null
@@ -481,6 +482,7 @@ export type Database = {
           deleted_at?: string | null
           direction?: string | null
           draft_response?: string | null
+          followup_prompt_dismissed?: boolean
           from_email?: string | null
           from_name?: string | null
           gmail_id?: string | null
@@ -525,6 +527,7 @@ export type Database = {
           deleted_at?: string | null
           direction?: string | null
           draft_response?: string | null
+          followup_prompt_dismissed?: boolean
           from_email?: string | null
           from_name?: string | null
           gmail_id?: string | null
