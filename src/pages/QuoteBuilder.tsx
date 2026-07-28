@@ -5,6 +5,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Loader2, Upload, X, FileText, CheckCircle2, AlertCircle } from "lucide-react";
+import QuoteCalculator from "@/components/quote/QuoteCalculator";
 
 const ACCEPTED_TYPES = ".pdf,.jpg,.jpeg,.png,.docx,.txt";
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
