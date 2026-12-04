@@ -116,13 +116,71 @@ export function useAutoHandledEmails() {
   });
 }
 
-export function useAllEmails(category?: string) {
+export function useAllEmails() {
   return useQuery({
-    queryKey: ["emails", "all", category],
+    queryKey: ["emails", "active"],
     queryFn: async () => {
-      let query = supabase.from("emails").select("*").order("created_at", { ascending: false });
-      if (category) query = query.eq("category", category);
-      const { data, error } = await query;
+      const ACTIVE = ["pending", "needs_response", "waiting", "approved_sent"];
+
+      const { data: activeRows, error: e1 } = await supabase
+        .from("emails")
+        .select("*")
+        .in("status", ACTIVE)
+        .order("created_at", { ascending: false });
+      if (e1) throw e1;
+
+      const threadIds = Array.from(
+        new Set((activeRows || []).map((r: any) => r.thread_id).filter(Boolean))
+      ) as string[];
+
+      let threadRows: any[] = [];
+      const CHUNK = 100;
+      for (let i = 0; i < threadIds.length; i += CHUNK) {
+        const { data, error } = await supabase
+          .from("emails")
+          .select("*")
+          .in("thread_id", threadIds.slice(i, i + CHUNK));
+        if (error) throw error;
+        threadRows = threadRows.concat(data || []);
+      }
+
+      const byId = new Map<string, any>();
+      for (const r of [...(activeRows || []), ...threadRows]) byId.set(r.id, r);
+      return Array.from(byId.values()).sort(
+        (a, b) =>
+          new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+      ) as unknown as Email[];
+    },
+  });
+}
+
+export function useArchivedEmails(enabled: boolean) {
+  return useQuery({
+    queryKey: ["emails", "archived"],
+    enabled,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("emails")
+        .select("*")
+        .in("status", ["archived", "resolved"])
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return data as unknown as Email[];
+    },
+  });
+}
+
+export function useSpamEmails(enabled: boolean) {
+  return useQuery({
+    queryKey: ["emails", "spam"],
+    enabled,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("emails")
+        .select("*")
+        .or("status.eq.spam,category.eq.SPAM,tier.eq.SPAM")
+        .neq("status", "deleted")
+        .order("created_at", { ascending: false });
       if (error) throw error;
       return data as unknown as Email[];
     },

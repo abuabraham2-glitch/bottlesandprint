@@ -1,6 +1,6 @@
 import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useAllEmails, useUpdateEmail, useCreateTriageFeedback, sendEmailViaWebhook, Email } from "@/lib/emailData";
+import { useAllEmails, useArchivedEmails, useSpamEmails, useUpdateEmail, useCreateTriageFeedback, sendEmailViaWebhook, Email } from "@/lib/emailData";
 import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -110,6 +110,8 @@ export default function Inbox() {
   const composeBccRef = useRef<HTMLInputElement>(null);
 
   const { data: allEmails = [], isLoading } = useAllEmails();
+  const { data: archivedRaw = [] } = useArchivedEmails(mainTab === "archive");
+  const { data: spamRaw = [] } = useSpamEmails(mainTab === "spam");
   const queryClient = useQueryClient();
 
   // Debounce archive search
@@ -202,17 +204,12 @@ export default function Inbox() {
   }, [allEmails]);
 
   const spamEmails = useMemo(
-    () =>
-      allEmails
-        .filter(
-          (e) => (e.status === "spam" || e.category === "SPAM" || (e as any).tier === "SPAM") && e.status !== "deleted",
-        )
-        .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()),
-    [allEmails],
+    () => spamRaw,
+    [spamRaw],
   );
 
   const archivedEmails = useMemo(() => {
-    let list = allEmails.filter((e) => e.status === "archived" || e.status === "resolved");
+    let list = archivedRaw;
 
     if (archiveFilterQuoted) list = list.filter((e) => e.quoted_at != null);
     if (archiveFilterAttachments) {
@@ -252,6 +249,7 @@ export default function Inbox() {
     return result.sort((a, b) => getTime(b) - getTime(a));
   }, [
     allEmails,
+    archivedRaw,
     archiveFilterQuoted,
     archiveFilterAttachments,
     archiveFilterReceipt,
