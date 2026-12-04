@@ -1,3 +1,3 @@
 # Architecture rules
 
-- Load active inbox threads with their full history, and fetch archive/spam lists through tab-enabled queries so inactive tabs do not fetch their entire datasets.
+- Load active inbox threads with full history and spam immediately, fetch archive only when its tab is enabled, and merge loaded lists by email ID so thread views can access every loaded message.

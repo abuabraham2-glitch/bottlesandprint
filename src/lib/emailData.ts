@@ -170,10 +170,9 @@ export function useArchivedEmails(enabled: boolean) {
   });
 }
 
-export function useSpamEmails(enabled: boolean) {
+export function useSpamEmails() {
   return useQuery({
     queryKey: ["emails", "spam"],
-    enabled,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("emails")

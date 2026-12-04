@@ -59,14 +59,11 @@ describe("email loading", () => {
     expect(query.order).toHaveBeenCalledWith("created_at", { ascending: false });
   });
 
-  it("enables spam loading only when requested and excludes deleted emails for all three spam markers", async () => {
+  it("always loads spam and excludes deleted emails for all three spam markers", async () => {
     const query = queryReturning([{ id: "spam" }]);
     mocks.from.mockReturnValue(query);
-    useSpamEmails(false);
-    expect(options().enabled).toBe(false);
-    mocks.useQuery.mockClear();
-    useSpamEmails(true);
-    expect(options().enabled).toBe(true);
+    useSpamEmails();
+    expect(options()).not.toHaveProperty("enabled");
     expect(await options().queryFn()).toEqual([{ id: "spam" }]);
     expect(query.or).toHaveBeenCalledWith("status.eq.spam,category.eq.SPAM,tier.eq.SPAM");
     expect(query.neq).toHaveBeenCalledWith("status", "deleted");

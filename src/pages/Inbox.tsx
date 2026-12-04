@@ -109,9 +109,14 @@ export default function Inbox() {
   const composeCcRef = useRef<HTMLInputElement>(null);
   const composeBccRef = useRef<HTMLInputElement>(null);
 
-  const { data: allEmails = [], isLoading } = useAllEmails();
+  const { data: activeEmails = [], isLoading } = useAllEmails();
   const { data: archivedRaw = [] } = useArchivedEmails(mainTab === "archive");
-  const { data: spamRaw = [] } = useSpamEmails(mainTab === "spam");
+  const { data: spamRaw = [] } = useSpamEmails();
+  const allEmails = useMemo(() => {
+    const m = new Map<string, Email>();
+    for (const e of [...activeEmails, ...archivedRaw, ...spamRaw]) m.set(e.id, e);
+    return Array.from(m.values());
+  }, [activeEmails, archivedRaw, spamRaw]);
   const queryClient = useQueryClient();
 
   // Debounce archive search
@@ -765,7 +770,7 @@ export default function Inbox() {
     try {
       await fetch("https://bottlesandprint.app.n8n.cloud/webhook/manual-refresh");
       toast("Checking for new emails…", { duration: 3000 });
-      setTimeout(() => queryClient.invalidateQueries({ queryKey: ["all-emails"] }), 3000);
+      setTimeout(() => queryClient.invalidateQueries({ queryKey: ["emails"] }), 3000);
     } catch {
       toast.error("Refresh failed");
     } finally {
