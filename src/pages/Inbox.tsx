@@ -726,6 +726,27 @@ export default function Inbox() {
     toast.success(label ? `Labeled as ${label}` : "Label removed");
   };
 
+  const handleMoveToBucket = async (email: Email, bucket: BucketKey) => {
+    const base = supabase.from("emails").update({ bucket, bucket_set_by: "me" });
+    const { data, error } = await (email.thread_id
+      ? base.eq("thread_id", email.thread_id)
+      : base.eq("id", email.id)
+    ).select("id");
+    if (error) { toast.error("Couldn't move this thread"); return; }
+    queryClient.invalidateQueries({ queryKey: ["emails"] });
+    const label = BUCKETS.find((b) => b.key === bucket)?.label ?? bucket;
+    const n = data?.length ?? 0;
+    toast.success(`Moved to ${label} (${n} ${n === 1 ? "message" : "messages"})`);
+  };
+
+  const threadBucket = threadEmail
+    ? normalizeBucket(
+        (needsReplyEmails.find((e) =>
+          threadEmail.thread_id ? e.thread_id === threadEmail.thread_id : e.id === threadEmail.id
+        ) ?? threadEmail).bucket
+      )
+    : undefined;
+
   // Get displayed emails for current tab
   const displayedEmails = useMemo(() => {
     let list: Email[] = [];
@@ -1252,6 +1273,8 @@ export default function Inbox() {
         onArchive={(email) => initiateArchive([email.id])}
         onDelete={handleDeleteFromDetail}
         onUpdateLabel={handleUpdateLabel}
+        bucket={mainTab === "needs_reply" ? threadBucket : undefined}
+        onMoveToBucket={mainTab === "needs_reply" ? handleMoveToBucket : undefined}
         crossThreadBack={crossThreadBack}
         onCaptureCrossThreadBack={(current) =>
           setCrossThreadBack({ id: current.id, subject: current.subject || "(no subject)" })

@@ -19,6 +19,8 @@ import {
   MoreHorizontal,
   ChevronDown,
   ChevronRight,
+  Tag,
+  Check,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -39,6 +41,7 @@ import {
 } from "./InboxHelpers";
 import { format } from "date-fns";
 import { getContributorCount, isInboundMessage } from "@/lib/threadHelpers";
+import { BUCKETS, type BucketKey } from "@/lib/buckets";
 
 interface ThreadViewProps {
   email: Email | null;
@@ -49,6 +52,8 @@ interface ThreadViewProps {
   onDelete?: (email: Email) => void;
   onUpdateLabel?: (emailId: string, label: string | null) => void;
   onMoveToWaiting?: (email: Email) => void;
+  bucket?: BucketKey;
+  onMoveToBucket?: (email: Email, bucket: BucketKey) => void;
   crossThreadBack?: { id: string; subject: string } | null;
   onCaptureCrossThreadBack?: (current: Email) => void;
   onClearCrossThreadBack?: () => void;
@@ -63,6 +68,8 @@ export function ThreadView({
   onDelete,
   onUpdateLabel,
   onMoveToWaiting,
+  bucket,
+  onMoveToBucket,
   crossThreadBack,
   onCaptureCrossThreadBack,
   onClearCrossThreadBack,
@@ -185,7 +192,8 @@ export function ThreadView({
     !isResolved && !!onMoveToWaiting && email.status !== "approved_sent" && email.status !== "waiting";
   const showArchiveItem = (!isResolved || email.status === "approved_sent") && !!onArchive;
   const showDeleteItem = !!onDelete;
-  const hasOverflow = showWaitingItem || showArchiveItem || showDeleteItem;
+  const showMoveItem = !!onMoveToBucket && !!bucket;
+  const hasOverflow = showWaitingItem || showDeleteItem;
 
   const toggleMessageCollapse = (msgId: string) => {
     setCollapsedMessages((prev) => ({
@@ -386,11 +394,6 @@ export function ThreadView({
                       <ArrowRightLeft size={12} className="mr-2" /> Waiting on Them
                     </DropdownMenuItem>
                   )}
-                  {showArchiveItem && (
-                    <DropdownMenuItem onClick={handleArchive}>
-                      <Archive size={12} className="mr-2" /> Archive
-                    </DropdownMenuItem>
-                  )}
                   {showDeleteItem && (
                     <DropdownMenuItem onClick={handleDelete} className="text-destructive focus:text-destructive">
                       <Trash2 size={12} className="mr-2" /> Delete
@@ -401,6 +404,53 @@ export function ThreadView({
             )}
           </div>
         </div>
+
+        {(showMoveItem || showArchiveItem) && (
+          <div className="px-5 py-2 border-b flex items-center gap-2 flex-wrap shrink-0">
+            {showMoveItem && (
+              <div className="inline-flex items-center gap-2 rounded-md bg-muted px-3 py-1 text-xs font-semibold text-foreground">
+                {BUCKETS.find((item) => item.key === bucket)?.dot !== null && (
+                  <span aria-hidden="true" data-bucket={bucket} className="bucket-dot h-2 w-2 shrink-0" />
+                )}
+                {BUCKETS.find((item) => item.key === bucket)?.label}
+              </div>
+            )}
+            <div className="ml-auto flex items-center gap-2">
+              {showMoveItem && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="sm" variant="outline" className="rounded-xl gap-1 text-xs h-9">
+                      <Tag size={12} /> Move <ChevronDown size={12} />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56">
+                    {BUCKETS.map((item) => (
+                      <DropdownMenuItem
+                        key={item.key}
+                        onClick={() => {
+                          if (item.key !== bucket) onMoveToBucket!(email, item.key);
+                        }}
+                      >
+                        {item.dot !== null ? (
+                          <span aria-hidden="true" data-bucket={item.key} className="bucket-dot h-2 w-2 shrink-0" />
+                        ) : (
+                          <span aria-hidden="true" className="h-2 w-2 shrink-0" />
+                        )}
+                        <span className="flex-1">{item.label}</span>
+                        {item.key === bucket && <Check size={14} className="ml-auto" />}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+              {showArchiveItem && (
+                <Button size="sm" variant="outline" className="rounded-xl gap-1 text-xs h-9" onClick={handleArchive}>
+                  <Archive size={12} /> Archive
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* ALERT BANNERS & LABELS */}
         <div className="px-5 pt-3 pb-3 border-b shrink-0 space-y-2">
