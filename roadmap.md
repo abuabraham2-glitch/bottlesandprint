@@ -2,3 +2,5 @@
 
 - [x] Apply the uploaded email hooks and inbox tab sources without changing other email logic.
 - [x] Verify query behavior and the signed-in inbox tab flow (three tests passed; Archive and Spam loaded on demand).
+- [x] Add the display-only Needs My Reply bucket rail without changing other inbox behavior.
+- [x] Verify bucket normalization, filtering, selection reset, and desktop/mobile layout (5 tests passed; signed-in flow verified with 85 threads).

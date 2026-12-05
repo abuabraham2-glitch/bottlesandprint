@@ -56,6 +56,7 @@ import {
   SIGNATURE,
 } from "@/components/inbox/InboxHelpers";
 import { computeWaitingThreadIds } from "@/lib/emailHelpers";
+import { BUCKETS, normalizeBucket, type BucketKey } from "@/lib/buckets";
 import {
   getContributorCount,
   getShownContributorMessages,
@@ -70,6 +71,7 @@ type MainTab = "needs_reply" | "waiting" | "spam" | "archive";
 
 export default function Inbox() {
   const [mainTab, setMainTab] = useState<MainTab>("needs_reply");
+  const [selectedBucket, setSelectedBucket] = useState<BucketKey | "ALL">("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [archiveFilterQuoted, setArchiveFilterQuoted] = useState(false);
   const [archiveFilterAttachments, setArchiveFilterAttachments] = useState(false);
@@ -179,6 +181,14 @@ export default function Inbox() {
     return result.sort((a, b) => getTime(b) - getTime(a));
   }, [allEmails, waitingThreadIds]);
 
+  const bucketCounts = useMemo(() => {
+    const counts: Record<BucketKey, number> = {
+      QUOTE_NEEDED: 0, ARTWORK: 0, ORDER: 0, BILLS: 0, GENERAL: 0, FYI: 0,
+    };
+    for (const email of needsReplyEmails) counts[normalizeBucket(email.bucket)] += 1;
+    return counts;
+  }, [needsReplyEmails]);
+
   const waitingEmails = useMemo(() => {
     const getTime = (e: Email) => new Date(e.created_at || 0).getTime();
     // For Waiting on Them, prefer approved_sent_at (when reply was sent) and fall back to created_at
@@ -265,7 +275,7 @@ export default function Inbox() {
   // Clear selection when switching tabs
   useEffect(() => {
     setSelectedIds(new Set());
-  }, [mainTab]);
+  }, [mainTab, selectedBucket]);
 
   // Keep threadEmail in sync
   useEffect(() => {
@@ -733,6 +743,9 @@ export default function Inbox() {
         list = archivedEmails;
         break;
     }
+    if (mainTab === "needs_reply" && selectedBucket !== "ALL") {
+      list = list.filter((e) => normalizeBucket(e.bucket) === selectedBucket);
+    }
     if (mainTab !== "archive" && searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       list = list.filter(
@@ -744,7 +757,7 @@ export default function Inbox() {
       );
     }
     return list;
-  }, [mainTab, needsReplyEmails, waitingEmails, spamEmails, archivedEmails, searchQuery]);
+  }, [mainTab, needsReplyEmails, waitingEmails, spamEmails, archivedEmails, searchQuery, selectedBucket]);
 
   // Tab counts
   const tabCounts = useMemo(
@@ -835,6 +848,36 @@ export default function Inbox() {
         ))}
       </div>
 
+      <div className="flex flex-col md:flex-row gap-4 items-start">
+        {mainTab === "needs_reply" && (
+          <div className="w-full md:w-56 shrink-0 flex md:flex-col gap-1 overflow-x-auto md:overflow-visible" aria-label="Email buckets">
+            <Button
+              type="button"
+              variant="ghost"
+              aria-pressed={selectedBucket === "ALL"}
+              onClick={() => setSelectedBucket("ALL")}
+              className={`min-h-[44px] shrink-0 justify-start rounded-full px-3 text-xs md:w-full ${selectedBucket === "ALL" ? "bg-foreground text-background hover:bg-foreground hover:text-background" : "hover:bg-muted/40 hover:text-foreground"}`}
+            >
+              <span>All</span>
+              {needsReplyEmails.length > 0 && <span className="ml-auto tabular-nums">{needsReplyEmails.length}</span>}
+            </Button>
+            {BUCKETS.map((bucket) => (
+              <Button
+                key={bucket.key}
+                type="button"
+                variant="ghost"
+                aria-pressed={selectedBucket === bucket.key}
+                onClick={() => setSelectedBucket(bucket.key)}
+                className={`min-h-[44px] shrink-0 justify-start rounded-full px-3 text-xs md:w-full ${selectedBucket === bucket.key ? "bg-foreground text-background hover:bg-foreground hover:text-background" : "hover:bg-muted/40 hover:text-foreground"}`}
+              >
+                {bucket.dot !== null && <span aria-hidden="true" data-bucket={bucket.key} className="bucket-dot h-2 w-2 shrink-0" />}
+                <span>{bucket.label}</span>
+                {bucketCounts[bucket.key] > 0 && <span className="ml-auto tabular-nums">{bucketCounts[bucket.key]}</span>}
+              </Button>
+            ))}
+          </div>
+        )}
+        <div className="flex-1 min-w-0 w-full space-y-4">
       {/* Search bar (non-archive tabs) */}
       {mainTab !== "archive" && (
         <div className="flex items-center gap-3 flex-wrap">
@@ -907,7 +950,7 @@ export default function Inbox() {
           <Mail size={32} className="mx-auto mb-2 opacity-50" />
           <p className="font-sans text-sm">
             {mainTab === "needs_reply"
-              ? "No emails need your reply."
+              ? selectedBucket !== "ALL" ? "Nothing in this bucket." : "No emails need your reply."
               : mainTab === "waiting"
                 ? "No emails waiting on them."
                 : mainTab === "spam"
@@ -1083,6 +1126,9 @@ export default function Inbox() {
           })}
         </div>
       )}
+
+        </div>
+      </div>
 
       {/* Bulk action bar */}
       {selectedIds.size > 0 && (

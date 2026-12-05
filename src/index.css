@@ -64,6 +64,11 @@
 
     --stage-preflight: 217 91% 53%;
     --stage-toship: 263 70% 55%;
+    --bucket-quote-needed: #E8743B;
+    --bucket-artwork: #6D28D9;
+    --bucket-order: #15803D;
+    --bucket-bills: #78350F;
+    --bucket-general: #5c5a52;
   }
 
   .dark {
@@ -154,6 +159,12 @@
 }
 
 @layer utilities {
+  .bucket-dot[data-bucket="QUOTE_NEEDED"] { background-color: var(--bucket-quote-needed); }
+  .bucket-dot[data-bucket="ARTWORK"] { background-color: var(--bucket-artwork); }
+  .bucket-dot[data-bucket="ORDER"] { background-color: var(--bucket-order); }
+  .bucket-dot[data-bucket="BILLS"] { background-color: var(--bucket-bills); }
+  .bucket-dot[data-bucket="GENERAL"] { background-color: var(--bucket-general); }
+
   .stage-badge-preflight {
     background: hsl(217 91% 53% / 0.12);
     color: hsl(217 91% 53%);
