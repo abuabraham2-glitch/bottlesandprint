@@ -435,6 +435,8 @@ export type Database = {
           approved_sent_at: string | null
           attachments: Json | null
           body: string | null
+          bucket: string | null
+          bucket_set_by: string | null
           call_id: string | null
           category: string | null
           cc_emails: string | null
@@ -481,6 +483,8 @@ export type Database = {
           approved_sent_at?: string | null
           attachments?: Json | null
           body?: string | null
+          bucket?: string | null
+          bucket_set_by?: string | null
           call_id?: string | null
           category?: string | null
           cc_emails?: string | null
@@ -526,6 +530,8 @@ export type Database = {
           approved_sent_at?: string | null
           attachments?: Json | null
           body?: string | null
+          bucket?: string | null
+          bucket_set_by?: string | null
           call_id?: string | null
           category?: string | null
           cc_emails?: string | null
