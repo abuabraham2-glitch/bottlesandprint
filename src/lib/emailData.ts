@@ -33,6 +33,8 @@ export interface Email {
   label: string | null;
   quoted_at: string | null;
   deleted_at: string | null;
+  bucket: string | null;
+  bucket_set_by: string | null;
 }
 export interface Call {
   id: string;
