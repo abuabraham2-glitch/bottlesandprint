@@ -35,7 +35,7 @@ import {
   Archive,
   Inbox as InboxIcon,
   Search,
-  Flame,
+  Flag,
   RefreshCw,
   ShieldOff,
   CheckCircle,
@@ -57,6 +57,7 @@ import {
 } from "@/components/inbox/InboxHelpers";
 import { computeWaitingThreadIds } from "@/lib/emailHelpers";
 import { BUCKETS, normalizeBucket, type BucketKey } from "@/lib/buckets";
+import { weekdayHoursBetween, formatWait, threadClockStart, autoFlag } from "@/lib/flags";
 import {
   getContributorCount,
   getShownContributorMessages,
@@ -72,6 +73,7 @@ type MainTab = "needs_reply" | "waiting" | "spam" | "archive";
 export default function Inbox() {
   const [mainTab, setMainTab] = useState<MainTab>("needs_reply");
   const [selectedBucket, setSelectedBucket] = useState<BucketKey | "ALL" | "HOME">("HOME");
+  const [nowMs, setNowMs] = useState(Date.now());
   const [searchQuery, setSearchQuery] = useState("");
   const [archiveFilterQuoted, setArchiveFilterQuoted] = useState(false);
   const [archiveFilterAttachments, setArchiveFilterAttachments] = useState(false);
@@ -120,6 +122,11 @@ export default function Inbox() {
     return Array.from(m.values());
   }, [activeEmails, archivedRaw, spamRaw]);
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    const interval = setInterval(() => setNowMs(Date.now()), 60000);
+    return () => clearInterval(interval);
+  }, []);
 
   // Debounce archive search
   useEffect(() => {
@@ -657,16 +664,31 @@ export default function Inbox() {
 
   const bulkDelete = () => deleteEmails(selectedIds);
 
-  const bulkToggleUrgent = async () => {
-    for (const id of selectedIds) {
-      const email = allEmails.find((e) => e.id === id);
-      await supabase
-        .from("emails")
-        .update({ is_urgent: !email?.is_urgent } as any)
-        .eq("id", id);
+  const setThreadUrgent = async (email: Email, value: boolean) => {
+    const query = supabase.from("emails").update({ is_urgent: value });
+    const { error } = email.thread_id
+      ? await query.eq("thread_id", email.thread_id)
+      : await query.eq("id", email.id);
+    if (error) {
+      toast.error("Couldn't update the flag");
+      return false;
     }
     queryClient.invalidateQueries({ queryKey: ["emails"] });
-    toast.success(`Toggled 🔥 on ${selectedIds.size} emails`);
+    return true;
+  };
+
+  const bulkToggleUrgent = async () => {
+    const seen = new Set<string>();
+    for (const id of selectedIds) {
+      const email = allEmails.find((e) => e.id === id);
+      if (!email) continue;
+      const key = email.thread_id ? `thread:${email.thread_id}` : `email:${email.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const siblings = email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email];
+      if (!(await setThreadUrgent(email, !siblings.some((sibling) => sibling.is_urgent === true)))) return;
+    }
+    toast.success(`Updated flags on ${seen.size} thread(s)`);
     setSelectedIds(new Set());
   };
 
@@ -678,14 +700,10 @@ export default function Inbox() {
     queryClient.invalidateQueries({ queryKey: ["emails"] });
   };
 
-  const toggleUrgent = async (e: React.MouseEvent, emailId: string) => {
+  const toggleUrgent = async (e: React.MouseEvent, email: Email) => {
     e.stopPropagation();
-    const email = allEmails.find((em) => em.id === emailId);
-    await supabase
-      .from("emails")
-      .update({ is_urgent: !email?.is_urgent } as any)
-      .eq("id", emailId);
-    queryClient.invalidateQueries({ queryKey: ["emails"] });
+    const siblings = email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email];
+    await setThreadUrgent(email, !siblings.some((sibling) => sibling.is_urgent === true));
   };
 
   const handleOpenEmail = (email: Email) => {
@@ -1020,6 +1038,17 @@ export default function Inbox() {
             const threadSiblings = email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email];
             const anyUnread = threadSiblings.some((e) => e.is_read === false && isInboundMessage(e));
             const anyUrgent = threadSiblings.some((e) => e.is_urgent === true);
+            const bucket = normalizeBucket(email.bucket);
+            const rowTimeMs = new Date((email as any).original_sent_at || email.created_at).getTime();
+            const waitHours = mainTab === "needs_reply"
+              ? weekdayHoursBetween(threadClockStart(threadSiblings, rowTimeMs), nowMs)
+              : 0;
+            const auto = mainTab === "needs_reply" ? autoFlag(bucket, waitHours) : "none";
+            const shown = anyUrgent || auto === "solid" ? "solid" : auto === "hollow" ? "hollow" : "none";
+            const flagTitle = auto === "solid"
+              ? bucket === "QUOTE_NEEDED" ? "Quote needed" : "Overdue"
+              : shown === "solid" ? "Flagged by you — click to remove"
+              : shown === "hollow" ? "On the clock — click to flag now" : "Flag this thread";
             const showThreadBadge = mainTab !== "spam" && threadCount > 1;
             const showSnippets =
               (mainTab === "needs_reply" || mainTab === "waiting" || mainTab === "archive") &&
@@ -1047,24 +1076,23 @@ export default function Inbox() {
                       <Checkbox checked={selectedIds.has(email.id)} className="h-4 w-4" />
                     </div>
                   </div>
-                  {/* Flame */}
+                  {/* Thread flag */}
                   <div className="w-5 flex-shrink-0 flex items-center justify-center">
-                    {anyUrgent ? (
-                      <button
-                        onClick={(e) => toggleUrgent(e, email.id)}
-                        className="hover:scale-110 transition-transform"
-                        title="Remove flag"
-                      >
-                        🔥
-                      </button>
+                    {auto === "solid" ? (
+                      <span title={flagTitle} className="text-destructive">
+                        <Flag size={14} className="fill-current" />
+                      </span>
                     ) : (
-                      <button
-                        onClick={(e) => toggleUrgent(e, email.id)}
-                        className="opacity-0 hover:opacity-50 transition-opacity text-muted-foreground"
-                        title="Flag as urgent"
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={(e) => toggleUrgent(e, email)}
+                        className={`h-5 w-5 p-0 hover:bg-transparent hover:scale-110 transition-all ${shown === "solid" ? "text-destructive hover:text-destructive" : "text-muted-foreground hover:text-muted-foreground"} ${shown === "none" ? "opacity-0 hover:opacity-50" : ""}`}
+                        title={flagTitle}
+                        aria-label={flagTitle}
                       >
-                        <Flame size={14} />
-                      </button>
+                        <Flag size={14} className={shown === "solid" ? "fill-current" : "fill-none"} />
+                      </Button>
                     )}
                   </div>
                   {/* Content — sender on top, subject below */}
@@ -1152,6 +1180,11 @@ export default function Inbox() {
                             : email.created_at,
                       )}
                     </span>
+                    {mainTab === "needs_reply" && auto !== "none" && (
+                      <span className={`text-[10px] font-sans whitespace-nowrap ${auto === "solid" ? "text-destructive" : "text-muted-foreground"}`}>
+                        Waiting {formatWait(waitHours)}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1171,7 +1204,7 @@ export default function Inbox() {
             <Archive size={12} /> Archive
           </Button>
           <Button size="sm" variant="outline" className="rounded-xl text-xs gap-1" onClick={bulkToggleUrgent}>
-            <Flame size={12} /> 🔥 Flag
+            <Flag size={12} /> Flag
           </Button>
           <Button
             size="sm"
