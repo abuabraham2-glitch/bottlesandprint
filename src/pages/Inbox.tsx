@@ -71,7 +71,7 @@ type MainTab = "needs_reply" | "waiting" | "spam" | "archive";
 
 export default function Inbox() {
   const [mainTab, setMainTab] = useState<MainTab>("needs_reply");
-  const [selectedBucket, setSelectedBucket] = useState<BucketKey | "ALL">("ALL");
+  const [selectedBucket, setSelectedBucket] = useState<BucketKey | "ALL" | "HOME">("HOME");
   const [searchQuery, setSearchQuery] = useState("");
   const [archiveFilterQuoted, setArchiveFilterQuoted] = useState(false);
   const [archiveFilterAttachments, setArchiveFilterAttachments] = useState(false);
@@ -764,7 +764,7 @@ export default function Inbox() {
         list = archivedEmails;
         break;
     }
-    if (mainTab === "needs_reply" && selectedBucket !== "ALL") {
+    if (mainTab === "needs_reply" && selectedBucket !== "ALL" && selectedBucket !== "HOME") {
       list = list.filter((e) => normalizeBucket(e.bucket) === selectedBucket);
     }
     if (mainTab !== "archive" && searchQuery.trim()) {
@@ -779,6 +779,10 @@ export default function Inbox() {
     }
     return list;
   }, [mainTab, needsReplyEmails, waitingEmails, spamEmails, archivedEmails, searchQuery, selectedBucket]);
+
+  // Needs My Reply landing: shown until a real bucket or a search takes over
+  const showHomeLanding =
+    mainTab === "needs_reply" && selectedBucket === "HOME" && searchQuery.trim() === "";
 
   // Tab counts
   const tabCounts = useMemo(
@@ -854,7 +858,10 @@ export default function Inbox() {
         {TABS.map((tab) => (
           <button
             key={tab.key}
-            onClick={() => setMainTab(tab.key)}
+            onClick={() => {
+              setMainTab(tab.key);
+              if (tab.key === "needs_reply") setSelectedBucket("HOME");
+            }}
             className={`px-4 py-2 rounded-lg text-xs font-sans font-semibold tracking-wide transition-colors min-h-[40px] whitespace-nowrap flex items-center gap-1.5 ${
               mainTab === tab.key ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"
             }`}
@@ -879,7 +886,7 @@ export default function Inbox() {
               onClick={() => setSelectedBucket("ALL")}
               className={`min-h-[44px] shrink-0 justify-start rounded-full px-3 text-xs md:w-full ${selectedBucket === "ALL" ? "bg-foreground text-background hover:bg-foreground hover:text-background" : "hover:bg-muted/40 hover:text-foreground"}`}
             >
-              <span>All</span>
+              <span>Show all</span>
               {needsReplyEmails.length > 0 && <span className="ml-auto tabular-nums">{needsReplyEmails.length}</span>}
             </Button>
             {BUCKETS.map((bucket) => (
@@ -964,14 +971,19 @@ export default function Inbox() {
       )}
 
       {/* Email list */}
-      {isLoading ? (
+      {showHomeLanding ? (
+        <div className="text-center pt-24 pb-16 md:pt-32">
+          <h2 className="font-serif text-3xl md:text-4xl">Hi Abu.</h2>
+          <p className="mt-3 font-sans text-sm text-muted-foreground">Pick a bucket on the left, or search.</p>
+        </div>
+      ) : isLoading ? (
         <div className="text-muted-foreground text-sm font-sans py-8 text-center">Loading emails...</div>
       ) : displayedEmails.length === 0 ? (
         <div className="text-center py-12 text-muted-foreground">
           <Mail size={32} className="mx-auto mb-2 opacity-50" />
           <p className="font-sans text-sm">
             {mainTab === "needs_reply"
-              ? selectedBucket !== "ALL" ? "Nothing in this bucket." : "No emails need your reply."
+              ? selectedBucket !== "ALL" && selectedBucket !== "HOME" ? "Nothing in this bucket." : "No emails need your reply."
               : mainTab === "waiting"
                 ? "No emails waiting on them."
                 : mainTab === "spam"
