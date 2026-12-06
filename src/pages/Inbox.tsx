@@ -163,6 +163,23 @@ export default function Inbox() {
     return map;
   }, [allEmails]);
 
+  const getRowFlag = (email: Email) => {
+    const siblings = email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email];
+    const anyUrgent = siblings.some((e) => e.is_urgent === true);
+    const bucket = normalizeBucket(email.bucket);
+    const rowTimeMs = new Date((email as any).original_sent_at || email.created_at).getTime();
+    const waitHours = mainTab === "needs_reply"
+      ? weekdayHoursBetween(threadClockStart(siblings, rowTimeMs), nowMs)
+      : 0;
+    const auto = mainTab === "needs_reply" ? autoFlag(bucket, waitHours) : "none";
+    const shown: "none" | "hollow" | "solid" = anyUrgent || auto === "solid" ? "solid" : auto === "hollow" ? "hollow" : "none";
+    const flagTitle = auto === "solid"
+      ? bucket === "QUOTE_NEEDED" ? "Quote needed" : "Overdue"
+      : shown === "solid" ? "Flagged by you — click to remove"
+      : shown === "hollow" ? "On the clock — click to flag now" : "Flag this thread";
+    return { auto, shown, waitHours, flagTitle, bucket, anyUrgent };
+  };
+
   const needsReplyEmails = useMemo(() => {
     const getTime = (e: Email) => new Date(e.created_at || 0).getTime();
     const matches = allEmails.filter(
@@ -700,10 +717,14 @@ export default function Inbox() {
     queryClient.invalidateQueries({ queryKey: ["emails"] });
   };
 
-  const toggleUrgent = async (e: React.MouseEvent, email: Email) => {
-    e.stopPropagation();
+  const toggleThreadFlag = async (email: Email) => {
     const siblings = email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email];
     await setThreadUrgent(email, !siblings.some((sibling) => sibling.is_urgent === true));
+  };
+
+  const toggleUrgent = async (e: React.MouseEvent, email: Email) => {
+    e.stopPropagation();
+    await toggleThreadFlag(email);
   };
 
   const handleOpenEmail = (email: Email) => {
@@ -764,6 +785,11 @@ export default function Inbox() {
         ) ?? threadEmail).bucket
       )
     : undefined;
+
+  const panelRow = threadEmail
+    ? (needsReplyEmails.find((e) => threadEmail.thread_id ? e.thread_id === threadEmail.thread_id : e.id === threadEmail.id) ?? threadEmail)
+    : null;
+  const panelFlag = mainTab === "needs_reply" && panelRow ? getRowFlag(panelRow) : null;
 
   // Get displayed emails for current tab
   const displayedEmails = useMemo(() => {
@@ -1037,18 +1063,7 @@ export default function Inbox() {
             const threadCount = email.thread_id ? threadCountMap.get(email.thread_id) || 1 : 1;
             const threadSiblings = email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email];
             const anyUnread = threadSiblings.some((e) => e.is_read === false && isInboundMessage(e));
-            const anyUrgent = threadSiblings.some((e) => e.is_urgent === true);
-            const bucket = normalizeBucket(email.bucket);
-            const rowTimeMs = new Date((email as any).original_sent_at || email.created_at).getTime();
-            const waitHours = mainTab === "needs_reply"
-              ? weekdayHoursBetween(threadClockStart(threadSiblings, rowTimeMs), nowMs)
-              : 0;
-            const auto = mainTab === "needs_reply" ? autoFlag(bucket, waitHours) : "none";
-            const shown = anyUrgent || auto === "solid" ? "solid" : auto === "hollow" ? "hollow" : "none";
-            const flagTitle = auto === "solid"
-              ? bucket === "QUOTE_NEEDED" ? "Quote needed" : "Overdue"
-              : shown === "solid" ? "Flagged by you — click to remove"
-              : shown === "hollow" ? "On the clock — click to flag now" : "Flag this thread";
+            const { auto, shown, waitHours, flagTitle, bucket } = getRowFlag(email);
             const showThreadBadge = mainTab !== "spam" && threadCount > 1;
             const showSnippets =
               (mainTab === "needs_reply" || mainTab === "waiting" || mainTab === "archive") &&
@@ -1320,6 +1335,14 @@ export default function Inbox() {
         onUpdateLabel={handleUpdateLabel}
         bucket={mainTab === "needs_reply" ? threadBucket : undefined}
         onMoveToBucket={mainTab === "needs_reply" ? handleMoveToBucket : undefined}
+        flag={mainTab === "needs_reply" && panelFlag ? {
+          state: panelFlag.shown,
+          auto: panelFlag.auto,
+          waitText: panelFlag.auto !== "none" ? formatWait(panelFlag.waitHours) : null,
+          manual: panelFlag.anyUrgent,
+          clickable: panelFlag.auto !== "solid",
+        } : undefined}
+        onToggleFlag={mainTab === "needs_reply" && panelFlag && panelRow ? () => toggleThreadFlag(panelRow) : undefined}
         crossThreadBack={crossThreadBack}
         onCaptureCrossThreadBack={(current) =>
           setCrossThreadBack({ id: current.id, subject: current.subject || "(no subject)" })

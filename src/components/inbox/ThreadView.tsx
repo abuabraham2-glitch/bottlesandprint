@@ -21,6 +21,7 @@ import {
   ChevronRight,
   Tag,
   Check,
+  Flag,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -54,6 +55,8 @@ interface ThreadViewProps {
   onMoveToWaiting?: (email: Email) => void;
   bucket?: BucketKey;
   onMoveToBucket?: (email: Email, bucket: BucketKey) => void;
+  flag?: { state: "none" | "hollow" | "solid"; auto: "none" | "hollow" | "solid"; waitText: string | null; manual: boolean; clickable: boolean };
+  onToggleFlag?: () => void;
   crossThreadBack?: { id: string; subject: string } | null;
   onCaptureCrossThreadBack?: (current: Email) => void;
   onClearCrossThreadBack?: () => void;
@@ -70,6 +73,8 @@ export function ThreadView({
   onMoveToWaiting,
   bucket,
   onMoveToBucket,
+  flag,
+  onToggleFlag,
   crossThreadBack,
   onCaptureCrossThreadBack,
   onClearCrossThreadBack,
@@ -414,6 +419,43 @@ export function ThreadView({
                 )}
                 {BUCKETS.find((item) => item.key === bucket)?.label}
               </div>
+            )}
+            {showMoveItem && flag && (
+              flag.clickable ? (
+                <button
+                  type="button"
+                  onClick={onToggleFlag}
+                  title={flag.state === "solid" ? "Click to remove flag" : "Click to flag"}
+                  className={`rounded-md px-3 py-1 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${flag.state === "solid" ? "text-destructive bg-destructive/10 hover:bg-destructive/20" : "text-muted-foreground bg-muted/50 hover:bg-muted"}`}
+                >
+                  <Flag size={12} className={flag.state === "solid" ? "fill-current" : "fill-none"} />
+                  {flag.state === "none"
+                    ? "Flag"
+                    : flag.state === "hollow"
+                      ? `Waiting ${flag.waitText}`
+                      : flag.auto === "solid"
+                        ? `Waiting ${flag.waitText}`
+                        : flag.waitText
+                          ? `Flagged · Waiting ${flag.waitText}`
+                          : "Flagged"}
+                </button>
+              ) : (
+                <span
+                  title="Overdue"
+                  className={`rounded-md px-3 py-1 text-xs font-semibold inline-flex items-center gap-1.5 ${flag.state === "solid" ? "text-destructive bg-destructive/10" : "text-muted-foreground bg-muted/50"}`}
+                >
+                  <Flag size={12} className={flag.state === "solid" ? "fill-current" : "fill-none"} />
+                  {flag.state === "none"
+                    ? "Flag"
+                    : flag.state === "hollow"
+                      ? `Waiting ${flag.waitText}`
+                      : flag.auto === "solid"
+                        ? `Waiting ${flag.waitText}`
+                        : flag.waitText
+                          ? `Flagged · Waiting ${flag.waitText}`
+                          : "Flagged"}
+                </span>
+              )
             )}
             <div className="ml-auto flex items-center gap-2">
               {showMoveItem && (
