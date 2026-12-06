@@ -41,7 +41,8 @@ import {
   getAttachmentUrl,
 } from "./InboxHelpers";
 import { format } from "date-fns";
-import { getContributorCount, isInboundMessage } from "@/lib/threadHelpers";
+import { extractFirstName, isInboundMessage } from "@/lib/threadHelpers";
+import { messageGist, splitThread } from "@/lib/threadGist";
 import { BUCKETS, type BucketKey } from "@/lib/buckets";
 
 interface ThreadViewProps {
@@ -82,8 +83,8 @@ export function ThreadView({
   const queryClient = useQueryClient();
   const [markingQuoted, setMarkingQuoted] = useState(false);
   const [showAllAttachments, setShowAllAttachments] = useState(false);
-  const [fullThreadExpanded, setFullThreadExpanded] = useState(false);
   const [earlierExpanded, setEarlierExpanded] = useState(false);
+  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
   const [collapsedMessages, setCollapsedMessages] = useState<{ [key: string]: boolean }>({});
 
   const threadId = email?.thread_id ?? null;
@@ -136,14 +137,8 @@ export function ThreadView({
   useEffect(() => {
     setShowAllAttachments(false);
     setEarlierExpanded(false);
+    setExpandedRows({});
   }, [email?.id]);
-
-  // Multi-party threads default-expand the Full Thread box; others stay collapsed.
-  const isMultiParty = getContributorCount(threadMessages as any[]) >= 3;
-  useEffect(() => {
-    if (isMultiParty) setFullThreadExpanded(true);
-    else setFullThreadExpanded(false);
-  }, [isMultiParty, email?.thread_id]);
 
   if (!email) return null;
 
@@ -325,13 +320,7 @@ export function ThreadView({
     );
   };
 
-  // Get latest message and all other messages
-  const latestMessage = threadMessages.length > 0 ? threadMessages[threadMessages.length - 1] : null;
-  const otherMessages = threadMessages.slice(0, -1);
-  // Recent = last 5 of otherMessages (chronological), Earlier = everything before
-  const recentMessages = otherMessages.slice(-5);
-  const earlierMessages = otherMessages.slice(0, Math.max(0, otherMessages.length - 5));
-  const earlierUnreadCount = earlierMessages.filter((m: any) => m.is_read === false).length;
+  const { full, earlier, unreadCount } = splitThread(threadMessages);
 
   return (
     <Sheet open={!!email} onOpenChange={() => onClose()}>
@@ -579,59 +568,86 @@ export function ThreadView({
           )}
 
           <div className="space-y-4">
-            {/* FULL THREAD COLLAPSIBLE BOX (collapsed by default) */}
-            {isMultiMessageThread && otherMessages.length > 0 && (
+            {earlier.length > 0 && (
               <div className="border rounded-lg overflow-hidden">
                 <button
-                  onClick={() => setFullThreadExpanded(!fullThreadExpanded)}
-                  className="w-full px-4 py-3 bg-background hover:bg-muted/30 flex items-center justify-between gap-2 transition-colors border-b"
+                  type="button"
+                  onClick={() => setEarlierExpanded((expanded) => !expanded)}
+                  className="w-full px-4 py-3 bg-background hover:bg-muted/30 flex items-center justify-between gap-2 transition-colors"
                 >
                   <span className="text-sm font-medium text-foreground">
-                    📧 Full Thread ({threadMessages.length} messages)
+                    Earlier in this thread — {earlier.length} message{earlier.length === 1 ? "" : "s"}, oldest first
                   </span>
                   <div className="flex-shrink-0">
-                    {fullThreadExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                    {earlierExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                   </div>
                 </button>
 
-                {/* FULL THREAD CONTENT (expandable) */}
-                {fullThreadExpanded && (
-                  <div className="space-y-0">
-                    {earlierMessages.length > 0 && !earlierExpanded && (
-                      <button
-                        onClick={() => setEarlierExpanded(true)}
-                        className="w-full px-4 py-2.5 bg-muted/20 hover:bg-muted/40 flex items-center justify-between gap-2 transition-colors border-b text-sm font-medium text-muted-foreground"
-                      >
-                        <span className="flex items-center gap-2">
-                          <ChevronRight size={14} />
-                          Show {earlierMessages.length} earlier messages
-                          {earlierUnreadCount > 0 && ` (${earlierUnreadCount} unread)`}
-                        </span>
-                      </button>
-                    )}
-                    {earlierExpanded &&
-                      earlierMessages.map((msg) => (
-                        <div key={msg.id} className="border-t">
-                          {renderMessageSection(msg, false)}
+                {earlierExpanded && (
+                  <div className="border-t">
+                    {earlier.map((msg: any) => {
+                      const inbound = isInboundMessage(msg);
+                      const borderColor = inbound ? "#1d3f61" : "#4a4740";
+                      const time = inbound
+                        ? msg.original_sent_at || msg.created_at
+                        : msg.approved_sent_at || msg.original_sent_at || msg.created_at;
+                      const msgAtts = parseAttachments(msg.attachments);
+                      return (
+                        <div key={msg.id}>
+                          <button
+                            type="button"
+                            onClick={() => setExpandedRows((rows) => ({ ...rows, [msg.id]: !rows[msg.id] }))}
+                            className="w-full flex items-center gap-3 px-3 py-2 text-sm hover:bg-muted/30 text-left border-l-4"
+                            style={{ borderLeftColor: borderColor }}
+                          >
+                            <span
+                              className="w-28 shrink-0 font-semibold truncate"
+                              style={{ color: borderColor }}
+                            >
+                              {inbound ? `${extractFirstName(msg.from_name, msg.from_email)} wrote` : "You wrote"}
+                            </span>
+                            <span className="flex-1 min-w-0 truncate text-muted-foreground">{messageGist(msg)}</span>
+                            <span className="text-xs shrink-0 text-muted-foreground">{format(new Date(time), "MMM d")}</span>
+                          </button>
+                          {expandedRows[msg.id] && (
+                            <div className="px-4 py-3 border-l-4" style={{ borderLeftColor: borderColor }}>
+                              {renderMessageBody(msg)}
+                              {msgAtts.length > 0 && (
+                                <div className="flex items-center gap-2 flex-wrap mt-3 pt-3 border-t">
+                                  {msgAtts.map((att: any, i: number) => (
+                                    <a
+                                      key={i}
+                                      href={getAttachmentUrl(att)}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-muted/60 hover:bg-muted border text-[11px] font-sans text-foreground max-w-[140px] truncate transition-colors"
+                                      title={att.name || "Attachment"}
+                                    >
+                                      <span className="truncate">{att.name || "Attachment"}</span>
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
-                      ))}
-                    {recentMessages.map((msg) => (
-                      <div key={msg.id} className="border-t">
-                        {renderMessageSection(msg, false)}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
             )}
 
-            {/* LATEST EMAIL (always visible, prominent) */}
-            {latestMessage && (
-              <div>
-                <p className="text-xs font-medium text-muted-foreground mb-2">Latest Message</p>
-                {renderMessageSection(latestMessage, true)}
+            {unreadCount > 0 && (
+              <div
+                className="uppercase text-[11px] font-semibold rounded-md px-3 py-1.5"
+                style={{ backgroundColor: "#FFF7ED", border: "1px solid #FED7AA", color: "#92400E" }}
+              >
+                NEW SINCE YOU LAST LOOKED — {unreadCount} message{unreadCount === 1 ? "" : "s"}
               </div>
             )}
+
+            {full.map((msg: any) => renderMessageSection(msg, true))}
 
             {threadMessages.length === 0 && (
               <div className="text-center py-8 text-muted-foreground text-sm">No messages in this thread</div>
