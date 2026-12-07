@@ -116,6 +116,11 @@ describe("getDueFollowUps", () => {
     expect(result).toHaveLength(1);
   });
 
+  it("an inbound reply with a null gmail_id removes the follow-up", () => {
+    expect(getDueFollowUps([quote()], [inbound({ gmail_id: null })], [], NOW_MS)).toEqual([]);
+    expect(getDueFollowUps([quote()], [inbound({ gmail_id: "" })], [], NOW_MS)).toEqual([]);
+  });
+
   it("returns nothing for a quote older than thirty days", () => {
     expect(
       getDueFollowUps([quote({ quoted_at: daysAgo(31) })], [], [], NOW_MS),

@@ -60,7 +60,7 @@ export function getDueFollowUps(
     const hasReply = inbound.some((reply) => {
       if (reply.from_email?.trim().toLowerCase() !== quoteFrom) return false;
       if (isAbuEmail(reply.from_email)) return false;
-      if (!reply.gmail_id || reply.gmail_id.startsWith("manual-")) return false;
+      if (reply.gmail_id?.startsWith("manual-")) return false;
       if (reply.status === "spam") return false;
       return new Date(reply.created_at).getTime() > quotedMs;
     });

@@ -58,6 +58,7 @@ import {
 import { computeWaitingThreadIds } from "@/lib/emailHelpers";
 import { BUCKETS, normalizeBucket, type BucketKey } from "@/lib/buckets";
 import { weekdayHoursBetween, formatWait, threadClockStart, autoFlag } from "@/lib/flags";
+import { useDueFollowUps } from "@/lib/followUpData";
 import {
   getContributorCount,
   getShownContributorMessages,
@@ -72,7 +73,7 @@ type MainTab = "needs_reply" | "waiting" | "spam" | "archive";
 
 export default function Inbox() {
   const [mainTab, setMainTab] = useState<MainTab>("needs_reply");
-  const [selectedBucket, setSelectedBucket] = useState<BucketKey | "ALL" | "HOME">("HOME");
+  const [selectedBucket, setSelectedBucket] = useState<BucketKey | "ALL" | "HOME" | "FOLLOWUPS">("HOME");
   const [nowMs, setNowMs] = useState(Date.now());
   const [searchQuery, setSearchQuery] = useState("");
   const [archiveFilterQuoted, setArchiveFilterQuoted] = useState(false);
@@ -116,6 +117,12 @@ export default function Inbox() {
   const { data: activeEmails = [], isLoading } = useAllEmails();
   const { data: archivedRaw = [] } = useArchivedEmails(mainTab === "archive");
   const { data: spamRaw = [] } = useSpamEmails();
+  const { data: dueFollowUps = [], isLoading: followUpsLoading } = useDueFollowUps();
+  useEffect(() => {
+    if (selectedBucket === "FOLLOWUPS" && !followUpsLoading && dueFollowUps.length === 0) {
+      setSelectedBucket("HOME");
+    }
+  }, [selectedBucket, followUpsLoading, dueFollowUps.length]);
   const allEmails = useMemo(() => {
     const m = new Map<string, Email>();
     for (const e of [...activeEmails, ...archivedRaw, ...spamRaw]) m.set(e.id, e);
@@ -808,7 +815,7 @@ export default function Inbox() {
         list = archivedEmails;
         break;
     }
-    if (mainTab === "needs_reply" && selectedBucket !== "ALL" && selectedBucket !== "HOME") {
+    if (mainTab === "needs_reply" && selectedBucket !== "ALL" && selectedBucket !== "HOME" && selectedBucket !== "FOLLOWUPS") {
       list = list.filter((e) => normalizeBucket(e.bucket) === selectedBucket);
     }
     if (mainTab !== "archive" && searchQuery.trim()) {
@@ -947,6 +954,21 @@ export default function Inbox() {
                 {bucketCounts[bucket.key] > 0 && <span className="ml-auto tabular-nums">{bucketCounts[bucket.key]}</span>}
               </Button>
             ))}
+            {dueFollowUps.length > 0 && (
+              <>
+                <div aria-hidden="true" className="self-stretch shrink-0 border-l border-border md:border-l-0 md:border-t md:my-2" />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  aria-pressed={selectedBucket === "FOLLOWUPS"}
+                  onClick={() => setSelectedBucket("FOLLOWUPS")}
+                  className={`min-h-[44px] shrink-0 justify-start rounded-full px-3 text-xs md:w-full ${selectedBucket === "FOLLOWUPS" ? "bg-foreground text-background hover:bg-foreground hover:text-background" : "hover:bg-muted/40 hover:text-foreground"}`}
+                >
+                  <span>Follow-ups to approve</span>
+                  <span className="ml-auto tabular-nums">{dueFollowUps.length}</span>
+                </Button>
+              </>
+            )}
           </div>
         )}
         <div className="flex-1 min-w-0 w-full space-y-4">
@@ -1015,7 +1037,24 @@ export default function Inbox() {
       )}
 
       {/* Email list */}
-      {showHomeLanding ? (
+      {mainTab === "needs_reply" && selectedBucket === "FOLLOWUPS" ? (
+        <div className="space-y-2">
+          {dueFollowUps.map(({ email, touch, daysSince }) => (
+            <div key={`${email.id}-${touch}`} className="rounded-lg border border-border bg-card p-4 flex flex-col sm:flex-row sm:justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-sans text-sm font-bold break-words">{email.from_name?.trim() || email.from_email}</p>
+                <p className="mt-1 font-sans text-sm text-muted-foreground break-words">{email.subject}</p>
+              </div>
+              <div className="shrink-0 sm:text-right font-sans text-xs">
+                <p>Follow-up {touch}</p>
+                <p className="mt-1 text-muted-foreground">
+                  quote sent {email.quoted_at ? format(new Date(email.quoted_at), "MMM d") : ""} · {daysSince} days ago
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : showHomeLanding ? (
         <div className="text-center pt-24 pb-16 md:pt-32">
           <h2 className="font-serif text-3xl md:text-4xl">Hi Abu.</h2>
           <p className="mt-3 font-sans text-sm text-muted-foreground">Pick a bucket on the left, or search.</p>
@@ -1027,7 +1066,7 @@ export default function Inbox() {
           <Mail size={32} className="mx-auto mb-2 opacity-50" />
           <p className="font-sans text-sm">
             {mainTab === "needs_reply"
-              ? selectedBucket !== "ALL" && selectedBucket !== "HOME" ? "Nothing in this bucket." : "No emails need your reply."
+              ? selectedBucket !== "ALL" && selectedBucket !== "HOME" && selectedBucket !== "FOLLOWUPS" ? "Nothing in this bucket." : "No emails need your reply."
               : mainTab === "waiting"
                 ? "No emails waiting on them."
                 : mainTab === "spam"
