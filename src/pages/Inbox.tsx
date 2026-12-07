@@ -55,7 +55,7 @@ import {
   SIGNATURE,
 } from "@/components/inbox/InboxHelpers";
 import { computeWaitingThreadIds } from "@/lib/emailHelpers";
-import { BUCKETS, normalizeBucket, type BucketKey } from "@/lib/buckets";
+import { BUCKETS, countNewByBucket, normalizeBucket, type BucketKey } from "@/lib/buckets";
 import { weekdayHoursBetween, formatWait, threadClockStart, autoFlag } from "@/lib/flags";
 import { useDueFollowUps } from "@/lib/followUpData";
 import { FollowUpList } from "@/components/inbox/FollowUpList";
@@ -219,6 +219,11 @@ export default function Inbox() {
     for (const email of needsReplyEmails) counts[normalizeBucket(email.bucket)] += 1;
     return counts;
   }, [needsReplyEmails]);
+  const newByBucket = useMemo(
+    () => countNewByBucket(needsReplyEmails, (e) => (e.thread_id ? threadEmailsMap.get(e.thread_id) || [e] : [e])),
+    [needsReplyEmails, threadEmailsMap],
+  );
+  const totalNew = Object.values(newByBucket).reduce((a, b) => a + b, 0);
 
   const waitingEmails = useMemo(() => {
     const getTime = (e: Email) => new Date(e.created_at || 0).getTime();
@@ -951,7 +956,14 @@ export default function Inbox() {
               >
                 {bucket.dot !== null && <span aria-hidden="true" data-bucket={bucket.key} className="bucket-dot h-2 w-2 shrink-0" />}
                 <span>{bucket.label}</span>
-                {bucketCounts[bucket.key] > 0 && <span className="ml-auto tabular-nums">{bucketCounts[bucket.key]}</span>}
+                {(bucketCounts[bucket.key] > 0 || newByBucket[bucket.key] > 0) && (
+                  <span className="ml-auto flex gap-1">
+                    {bucketCounts[bucket.key] > 0 && <span className="tabular-nums">{bucketCounts[bucket.key]}</span>}
+                    {newByBucket[bucket.key] > 0 && (
+                      <span className={`font-medium tabular-nums ${selectedBucket === bucket.key ? "text-[#fbbf24]" : "text-[#b45309]"}`}>({newByBucket[bucket.key]})</span>
+                    )}
+                  </span>
+                )}
               </Button>
             ))}
             {dueFollowUps.length > 0 && (
@@ -1042,7 +1054,27 @@ export default function Inbox() {
       ) : showHomeLanding ? (
         <div className="text-center pt-24 pb-16 md:pt-32">
           <h2 className="font-serif text-3xl md:text-4xl">Hi Abu.</h2>
-          <p className="mt-3 font-sans text-sm text-muted-foreground">Pick a bucket on the left, or search.</p>
+          {totalNew > 0 ? (
+            <div className="mx-auto mt-3 max-w-md font-sans text-sm">
+              <p className="text-muted-foreground">
+                {totalNew === 1 ? "1 thread has something new since you last looked." : `${totalNew} threads with something new since you last looked.`}
+              </p>
+              <div className="mt-6 space-y-2 text-left">
+                {BUCKETS.filter((b) => newByBucket[b.key] > 0).map((b) => (
+                  <button key={b.key} type="button" onClick={() => setSelectedBucket(b.key)} className="flex min-h-[44px] w-full items-center justify-between rounded-lg border px-4 py-2 hover:bg-muted/40">
+                    <span>{newByBucket[b.key]} new in {b.label}</span>
+                    <span className="font-medium">Open</span>
+                  </button>
+                ))}
+                <button type="button" onClick={() => setSelectedBucket("ALL")} className="flex min-h-[44px] w-full items-center justify-between rounded-lg border px-4 py-2 text-muted-foreground hover:bg-muted/40">
+                  <span>Show all {needsReplyEmails.length}</span>
+                  <span className="font-medium">Open</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-3 font-sans text-sm text-muted-foreground">Pick a bucket on the left, or search.</p>
+          )}
         </div>
       ) : isLoading ? (
         <div className="text-muted-foreground text-sm font-sans py-8 text-center">Loading emails...</div>
