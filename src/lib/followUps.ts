@@ -7,6 +7,16 @@ export const FOLLOW_UP_TEMPLATES: Record<1 | 2, string> = {
   2: "I haven't heard back from you. Are you still interested in printing at this time? Let me know if you have any questions or concerns.\n\nBest,\nAbu\nBottles & Print\n(951) 725-1786",
 };
 
+export function followUpTextToHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>");
+}
+
+export function followUpSubject(subject: string | null): string {
+  if (!subject?.trim()) return "Re: Your Quote";
+  if (/^re:/i.test(subject.trim())) return subject;
+  return `Re: ${subject}`;
+}
+
 export type QuotedEmail = {
   id: string;
   from_email: string | null;

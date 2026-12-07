@@ -41,7 +41,6 @@ import {
   CheckCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { format } from "date-fns";
 import { AttachmentPicker, AttachedFile } from "@/components/AttachmentPicker";
 import { FormattingToolbar } from "@/components/FormattingToolbar";
 import { ThreadView } from "@/components/inbox/ThreadView";
@@ -59,6 +58,7 @@ import { computeWaitingThreadIds } from "@/lib/emailHelpers";
 import { BUCKETS, normalizeBucket, type BucketKey } from "@/lib/buckets";
 import { weekdayHoursBetween, formatWait, threadClockStart, autoFlag } from "@/lib/flags";
 import { useDueFollowUps } from "@/lib/followUpData";
+import { FollowUpList } from "@/components/inbox/FollowUpList";
 import {
   getContributorCount,
   getShownContributorMessages,
@@ -1038,22 +1038,7 @@ export default function Inbox() {
 
       {/* Email list */}
       {mainTab === "needs_reply" && selectedBucket === "FOLLOWUPS" ? (
-        <div className="space-y-2">
-          {dueFollowUps.map(({ email, touch, daysSince }) => (
-            <div key={`${email.id}-${touch}`} className="rounded-lg border border-border bg-card p-4 flex flex-col sm:flex-row sm:justify-between gap-3">
-              <div className="min-w-0">
-                <p className="font-sans text-sm font-bold break-words">{email.from_name?.trim() || email.from_email}</p>
-                <p className="mt-1 font-sans text-sm text-muted-foreground break-words">{email.subject}</p>
-              </div>
-              <div className="shrink-0 sm:text-right font-sans text-xs">
-                <p>Follow-up {touch}</p>
-                <p className="mt-1 text-muted-foreground">
-                  quote sent {email.quoted_at ? format(new Date(email.quoted_at), "MMM d") : ""} · {daysSince} days ago
-                </p>
-              </div>
-            </div>
-          ))}
-        </div>
+        <FollowUpList items={dueFollowUps} />
       ) : showHomeLanding ? (
         <div className="text-center pt-24 pb-16 md:pt-32">
           <h2 className="font-serif text-3xl md:text-4xl">Hi Abu.</h2>

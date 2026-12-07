@@ -139,35 +139,6 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
           .update({ quoted_at: new Date().toISOString() } as any)
           .eq("id", email.id);
       }
-      // Schedule follow-ups for SALES
-      if (email.category === "SALES") {
-        const { data: existing } = await supabase.from("follow_ups").select("id").eq("email_id", email.id).limit(1);
-        if (!existing || existing.length === 0) {
-          const now = new Date();
-          await supabase.from("follow_ups").insert([
-            {
-              email_id: email.id,
-              client_email: email.from_email,
-              client_name: email.from_name,
-              subject: email.subject,
-              follow_up_number: 1,
-              scheduled_for: new Date(now.getTime() + 7 * 86400000).toISOString(),
-              sent: false,
-              cancelled: false,
-            },
-            {
-              email_id: email.id,
-              client_email: email.from_email,
-              client_name: email.from_name,
-              subject: email.subject,
-              follow_up_number: 2,
-              scheduled_for: new Date(now.getTime() + 14 * 86400000).toISOString(),
-              sent: false,
-              cancelled: false,
-            },
-          ] as any);
-        }
-      }
       // Resolve multi-topic related
       const mta = (email as any).multi_topic_alert;
       if (mta) {

@@ -11,6 +11,7 @@ export function useDueFollowUps() {
       const { data: quoted, error: quotedError } = await supabase
         .from("emails")
         .select("id,from_email,from_name,subject,gmail_id,thread_id,quoted_at")
+        .not("status", "in", "(deleted,spam)")
         .gte("quoted_at", since)
         .order("quoted_at", { ascending: false })
         .limit(500);
