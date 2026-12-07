@@ -1066,10 +1066,6 @@ export default function Inbox() {
                     <span className="font-medium">Open</span>
                   </button>
                 ))}
-                <button type="button" onClick={() => setSelectedBucket("ALL")} className="flex min-h-[44px] w-full items-center justify-between rounded-lg border px-4 py-2 text-muted-foreground hover:bg-muted/40">
-                  <span>Show all {needsReplyEmails.length}</span>
-                  <span className="font-medium">Open</span>
-                </button>
               </div>
             </div>
           ) : (
