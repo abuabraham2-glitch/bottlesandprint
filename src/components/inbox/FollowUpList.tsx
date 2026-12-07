@@ -26,9 +26,9 @@ export function FollowUpList({ items }: { items: DueFollowUp[] }) {
   const sendingAllRef = useRef(false);
   const visibleItems = items.filter((item) => !hiddenKeys.has(itemKey(item)));
 
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: ["follow-ups-due"] });
-    void queryClient.invalidateQueries({ queryKey: ["emails"] });
+  const invalidate = async () => {
+    await queryClient.invalidateQueries({ queryKey: ["follow-ups-due"] });
+    await queryClient.invalidateQueries({ queryKey: ["emails"] });
   };
   const showError = (error: unknown, item: DueFollowUp) => {
     const message = error instanceof Error ? error.message :
@@ -43,6 +43,10 @@ export function FollowUpList({ items }: { items: DueFollowUp[] }) {
     }
   };
   const runAction = async (item: DueFollowUp, action: "send" | "skip", text: string) => {
+    if (action === "send" && !text.trim()) {
+      toast.error("The message is empty");
+      return false;
+    }
     const key = itemKey(item);
     if (busyRef.current.has(key) || sessionHiddenKeys.has(key)) return false;
     busyRef.current.add(key);
@@ -50,7 +54,9 @@ export function FollowUpList({ items }: { items: DueFollowUp[] }) {
     try {
       if (action === "send") await sendFollowUp(item, text);
       else await skipFollowUp(item);
-      invalidate();
+      sessionHiddenKeys.add(key);
+      setHiddenKeys((previous) => new Set(previous).add(key));
+      await invalidate();
       toast.success(action === "send"
         ? `Follow-up sent to ${item.email.from_name?.trim() || item.email.from_email}` : "Skipped");
       setEditingKeys((previous) => {
@@ -145,7 +151,7 @@ export function FollowUpList({ items }: { items: DueFollowUp[] }) {
                   className="w-full rounded-lg border border-input bg-background p-3 text-sm" disabled={disabled}
                   value={drafts[key] ?? item.text} onChange={(event) => setDrafts((previous) => ({ ...previous, [key]: event.target.value }))} />
                 <div className="flex gap-2">
-                  <Button size="sm" disabled={disabled} onClick={() => void runAction(item, "send", drafts[key] ?? item.text)}>{busy ? "Sending…" : "Send"}</Button>
+                  <Button size="sm" disabled={disabled || !(drafts[key] ?? item.text).trim()} onClick={() => void runAction(item, "send", drafts[key] ?? item.text)}>{busy ? "Sending…" : "Send"}</Button>
                   <Button size="sm" variant="outline" disabled={disabled} onClick={() => setEditingKeys((previous) => {
                     const next = new Set(previous);
                     next.delete(key);
