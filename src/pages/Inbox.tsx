@@ -59,6 +59,8 @@ import { BUCKETS, countNewByBucket, normalizeBucket, type BucketKey } from "@/li
 import { weekdayHoursBetween, formatWait, threadClockStart, autoFlag, FOLLOW_UP_LABEL } from "@/lib/flags";
 import { useDueFollowUps } from "@/lib/followUpData";
 import { FollowUpList } from "@/components/inbox/FollowUpList";
+import { AskBox } from "@/components/inbox/AskBox";
+import type { AskThread } from "@/lib/askBox";
 import { differenceInCalendarDays, format, parseISO } from "date-fns";
 import { getThreadReminder, isReminderDormant, setThreadReminder } from "@/lib/reminders";
 import {
@@ -859,6 +861,30 @@ export default function Inbox() {
   const showHomeLanding =
     mainTab === "needs_reply" && selectedBucket === "HOME" && searchQuery.trim() === "";
 
+  /* Ask box input (landing only): one entry per Needs My Reply thread. */
+  const askThreads: AskThread[] = showHomeLanding
+    ? needsReplyEmails.map((email) => {
+        const flag = getRowFlag(email);
+        const siblings = email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email];
+        let lastInboundMs: number | null = null;
+        for (const sibling of siblings) {
+          if (!isInboundMessage(sibling)) continue;
+          const ms = new Date((sibling as any).original_sent_at || sibling.created_at || 0).getTime();
+          if (lastInboundMs === null || ms > lastInboundMs) lastInboundMs = ms;
+        }
+        return {
+          id: email.id,
+          bucket: flag.bucket,
+          name: displaySenderName(email.from_name, email.from_email),
+          subject: email.subject || "(no subject)",
+          waitHours: flag.waitHours,
+          red: flag.shown === "solid",
+          followUp: flag.followUp,
+          lastInboundMs,
+        };
+      })
+    : [];
+
   // Tab counts
   const tabCounts = useMemo(
     () => ({
@@ -1115,6 +1141,16 @@ export default function Inbox() {
       ) : showHomeLanding ? (
         <div className="text-center pt-24 pb-16 md:pt-32">
           <h2 className="font-serif text-3xl md:text-4xl">Hi Abu.</h2>
+          <AskBox
+            threads={askThreads}
+            followUpsToApprove={dueFollowUps.length}
+            now={new Date(nowMs)}
+            onOpen={(id) => {
+              const target = needsReplyEmails.find((e) => e.id === id);
+              if (target) handleOpenEmail(target);
+            }}
+            onGoBucket={(key) => setSelectedBucket(key)}
+          />
           {totalNew > 0 ? (
             <div className="mx-auto mt-3 max-w-md font-sans text-sm">
               <p className="text-muted-foreground">
