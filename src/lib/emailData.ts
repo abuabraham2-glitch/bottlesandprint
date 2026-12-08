@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { format } from "date-fns";
 
 const WEBHOOK_URL = "https://bottlesandprint.app.n8n.cloud/webhook/email-actions";
 
@@ -389,16 +390,33 @@ export function useInboxCounts() {
             .map((r: any) => r.thread_id)
             .filter((id: any) => id)
         )
-      );
+      ) as string[];
+
+      /* Step 4: threads whose reminder is due also count (a sent message with a
+         reminder date of today or earlier returns to Needs My Reply). Their rows
+         are not pending/needs_response, so fetch them separately, then re-fetch
+         every row of those threads so the NEWEST row is judged correctly. */
+      const todayStr = format(new Date(), "yyyy-MM-dd");
+      const { data: dueRows } = await supabase
+        .from("emails")
+        .select("id, status, thread_id, direction, created_at, remind_on")
+        .not("remind_on", "is", null)
+        .lte("remind_on", todayStr);
+      const dueThreadIds = Array.from(
+        new Set((dueRows || []).map((r: any) => r.thread_id).filter((id: any) => id))
+      ) as string[];
+      const countThreadIds = Array.from(new Set([...candidateThreadIds, ...dueThreadIds]));
+
       const { countNeedsReplyThreads } = await import("@/lib/emailHelpers");
-      let activeInbox = 0;
-      if (candidateThreadIds.length > 0) {
+      let countRows: any[] = (dueRows || []).filter((r: any) => !r.thread_id);
+      if (countThreadIds.length > 0) {
         const { data: fullThreadRows } = await supabase
           .from("emails")
-          .select("status, thread_id, direction, created_at, remind_on")
-          .in("thread_id", candidateThreadIds);
-        activeInbox = countNeedsReplyThreads((fullThreadRows || []) as any);
+          .select("id, status, thread_id, direction, created_at, remind_on")
+          .in("thread_id", countThreadIds);
+        countRows = countRows.concat(fullThreadRows || []);
       }
+      const activeInbox = countRows.length > 0 ? countNeedsReplyThreads(countRows as any, todayStr) : 0;
 
       // inboxHasUnread = true if any thread's LATEST INBOUND row in pending/needs_response
       // is is_read = false. Inbound-only, to match the per-row amber unread dot on the Inbox page

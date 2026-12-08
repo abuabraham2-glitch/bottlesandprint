@@ -54,9 +54,9 @@ import {
   stripN8nFooter,
   SIGNATURE,
 } from "@/components/inbox/InboxHelpers";
-import { computeWaitingThreadIds } from "@/lib/emailHelpers";
+import { buildNeedsReplyEmails, getDueFollowUps } from "@/lib/emailHelpers";
 import { BUCKETS, countNewByBucket, normalizeBucket, type BucketKey } from "@/lib/buckets";
-import { weekdayHoursBetween, formatWait, threadClockStart, autoFlag } from "@/lib/flags";
+import { weekdayHoursBetween, formatWait, threadClockStart, autoFlag, FOLLOW_UP_LABEL } from "@/lib/flags";
 import { useDueFollowUps } from "@/lib/followUpData";
 import { FollowUpList } from "@/components/inbox/FollowUpList";
 import { differenceInCalendarDays, format, parseISO } from "date-fns";
@@ -148,8 +148,6 @@ export default function Inbox() {
   }, [archiveSearchQuery]);
 
   // Derived lists for each tab
-  // Threads with any email in 'waiting' status
-  const waitingThreadIds = useMemo(() => computeWaitingThreadIds(allEmails), [allEmails]);
 
   // Count of emails per thread across all statuses except deleted/spam
   const threadCountMap = useMemo(() => {
@@ -176,48 +174,35 @@ export default function Inbox() {
     return map;
   }, [allEmails]);
 
+  const dueFollowUpKeys = useMemo(
+    () => new Set(getDueFollowUps(allEmails, todayStr).map((f) => f.key)),
+    [allEmails, todayStr],
+  );
+
   const getRowFlag = (email: Email) => {
     const siblings = email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email];
     const anyUrgent = siblings.some((e) => e.is_urgent === true);
     const bucket = normalizeBucket(email.bucket);
+    const followUp = mainTab === "needs_reply" && dueFollowUpKeys.has(email.thread_id || email.id);
     const rowTimeMs = new Date((email as any).original_sent_at || email.created_at).getTime();
-    const waitHours = mainTab === "needs_reply"
+    const waitHours = mainTab === "needs_reply" && !followUp
       ? weekdayHoursBetween(threadClockStart(siblings, rowTimeMs), nowMs)
       : 0;
-    const auto = mainTab === "needs_reply" ? autoFlag(bucket, waitHours) : "none";
+    const auto: "none" | "hollow" | "solid" = followUp ? "solid" : mainTab === "needs_reply" ? autoFlag(bucket, waitHours) : "none";
     const shown: "none" | "hollow" | "solid" = anyUrgent || auto === "solid" ? "solid" : auto === "hollow" ? "hollow" : "none";
-    const flagTitle = auto === "solid"
+    const flagTitle = followUp ? FOLLOW_UP_LABEL
+      : auto === "solid"
       ? bucket === "QUOTE_NEEDED" ? "Quote needed" : "Overdue"
       : shown === "solid" ? "Flagged by you — click to remove"
       : shown === "hollow" ? "On the clock — click to flag now" : "Flag this thread";
-    return { auto, shown, waitHours, flagTitle, bucket, anyUrgent };
+    return { auto, shown, waitHours, flagTitle, bucket, anyUrgent, followUp };
   };
 
-  const needsReplyEmails = useMemo(() => {
-    const getTime = (e: Email) => new Date(e.created_at || 0).getTime();
-    const matches = allEmails.filter(
-      (e) =>
-        (e.status === "pending" || e.status === "needs_response") &&
-        ((e as any).direction === "inbound" || !(e as any).direction) &&
-        (!e.thread_id || !waitingThreadIds.has(e.thread_id)) &&
-        !isReminderDormant(getThreadReminder(e.thread_id ? threadEmailsMap.get(e.thread_id) || [e] : [e]), todayStr),
-    );
-
-    const latestByThread = new Map<string, Email>();
-    const result: Email[] = [];
-    matches
-      .slice()
-      .sort((a, b) => getTime(b) - getTime(a))
-      .forEach((e) => {
-        if (!e.thread_id) {
-          result.push(e);
-        } else if (!latestByThread.has(e.thread_id)) {
-          latestByThread.set(e.thread_id, e);
-        }
-      });
-    latestByThread.forEach((e) => result.push(e));
-    return result.sort((a, b) => getTime(b) - getTime(a));
-  }, [allEmails, waitingThreadIds, threadEmailsMap, todayStr]);
+  const needsReplyEmails = useMemo(() => buildNeedsReplyEmails(allEmails, todayStr), [allEmails, todayStr]);
+  const needsReplyKeys = useMemo(
+    () => new Set(needsReplyEmails.map((e) => e.thread_id || e.id)),
+    [needsReplyEmails],
+  );
 
   const bucketCounts = useMemo(() => {
     const counts: Record<BucketKey, number> = {
@@ -273,6 +258,7 @@ export default function Inbox() {
       const key = email.thread_id || email.id;
       if (seen.has(key)) continue;
       seen.add(key);
+      if (needsReplyKeys.has(key)) continue;
       const rows = email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email];
       const date = getThreadReminder(rows);
       if (date) {
@@ -281,11 +267,11 @@ export default function Inbox() {
       }
     }
     return result.sort((a, b) => a.date.localeCompare(b.date));
-  }, [allEmails, threadEmailsMap]);
+  }, [allEmails, threadEmailsMap, needsReplyKeys]);
   const undatedWaiting = useMemo(() => waitingEmails.filter((email) =>
     !getThreadReminder(email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email])
   ), [waitingEmails, threadEmailsMap]);
-  const showReminders = datedReminders.length > 0 || waitingEmails.length > 0;
+  const showReminders = datedReminders.length > 0 || undatedWaiting.length > 0;
 
   const archivedEmails = useMemo(() => {
     let list = archivedRaw;
@@ -1188,7 +1174,7 @@ export default function Inbox() {
             const threadCount = email.thread_id ? threadCountMap.get(email.thread_id) || 1 : 1;
             const threadSiblings = email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email];
             const anyUnread = threadSiblings.some((e) => e.is_read === false && isInboundMessage(e));
-            const { auto, shown, waitHours, flagTitle, bucket } = getRowFlag(email);
+            const { auto, shown, waitHours, flagTitle, bucket, followUp } = getRowFlag(email);
             const showThreadBadge = mainTab !== "spam" && threadCount > 1;
             const showSnippets =
               (mainTab === "needs_reply" || mainTab === "waiting" || mainTab === "archive") &&
@@ -1322,7 +1308,7 @@ export default function Inbox() {
                     </span>
                     {mainTab === "needs_reply" && auto !== "none" && (
                       <span className={`text-[10px] font-sans whitespace-nowrap ${auto === "solid" ? "text-destructive" : "text-muted-foreground"}`}>
-                        Waiting {formatWait(waitHours)}
+                        {followUp ? FOLLOW_UP_LABEL : `Waiting ${formatWait(waitHours)}`}
                       </span>
                     )}
                   </div>
@@ -1466,6 +1452,7 @@ export default function Inbox() {
           waitText: panelFlag.auto !== "none" ? formatWait(panelFlag.waitHours) : null,
           manual: panelFlag.anyUrgent,
           clickable: panelFlag.auto !== "solid",
+          label: panelFlag.followUp ? FOLLOW_UP_LABEL : undefined,
         } : undefined}
         onToggleFlag={mainTab === "needs_reply" && panelFlag && panelRow ? () => toggleThreadFlag(panelRow) : undefined}
         crossThreadBack={crossThreadBack}

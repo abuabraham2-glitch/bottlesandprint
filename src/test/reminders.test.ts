@@ -48,7 +48,7 @@ describe("thread reminders", () => {
     expect(countNeedsReplyThreads(rows, "2026-12-08")).toBe(3);
     expect(countNeedsReplyThreads(rows.map((r) => ({ ...r, remind_on: null })), "2026-12-08")).toBe(3);
     expect(countNeedsReplyThreads(rows.map((r) => ({ ...r, remind_on: r.thread_id === "a" ? "2026-12-09" : null })), "2026-12-08")).toBe(2);
-    expect(countNeedsReplyThreads(rows.map((r) => ({ ...r, remind_on: "2026-12-08" })), "2026-12-08")).toBe(3);
+    expect(countNeedsReplyThreads(rows.map((r) => ({ ...r, remind_on: "2026-12-08" })), "2026-12-08")).toBe(4);
   });
   it("sidebar uses newest rows across all statuses for dormancy and reply cancellation", () => {
     const older = { status: "pending", direction: "inbound", thread_id: "a", created_at: "2026-12-01", remind_on: "2026-12-09" };

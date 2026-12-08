@@ -59,7 +59,7 @@ interface ThreadViewProps {
   onMoveToWaiting?: (email: Email) => void;
   bucket?: BucketKey;
   onMoveToBucket?: (email: Email, bucket: BucketKey) => void;
-  flag?: { state: "none" | "hollow" | "solid"; auto: "none" | "hollow" | "solid"; waitText: string | null; manual: boolean; clickable: boolean };
+  flag?: { state: "none" | "hollow" | "solid"; auto: "none" | "hollow" | "solid"; waitText: string | null; manual: boolean; clickable: boolean; label?: string };
   onToggleFlag?: () => void;
   crossThreadBack?: { id: string; subject: string } | null;
   onCaptureCrossThreadBack?: (current: Email) => void;
@@ -433,7 +433,9 @@ export function ThreadView({
                   className={`rounded-md px-3 py-1 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${flag.state === "solid" ? "text-destructive bg-destructive/10 hover:bg-destructive/20" : "text-muted-foreground bg-muted/50 hover:bg-muted"}`}
                 >
                   <Flag size={12} className={flag.state === "solid" ? "fill-current" : "fill-none"} />
-                  {flag.state === "none"
+                  {flag.label
+                    ? flag.label
+                    : flag.state === "none"
                     ? "Flag"
                     : flag.state === "hollow"
                       ? `Waiting ${flag.waitText}`
@@ -449,7 +451,9 @@ export function ThreadView({
                   className={`rounded-md px-3 py-1 text-xs font-semibold inline-flex items-center gap-1.5 ${flag.state === "solid" ? "text-destructive bg-destructive/10" : "text-muted-foreground bg-muted/50"}`}
                 >
                   <Flag size={12} className={flag.state === "solid" ? "fill-current" : "fill-none"} />
-                  {flag.state === "none"
+                  {flag.label
+                    ? flag.label
+                    : flag.state === "none"
                     ? "Flag"
                     : flag.state === "hollow"
                       ? `Waiting ${flag.waitText}`

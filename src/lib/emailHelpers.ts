@@ -1,6 +1,7 @@
 import type { Email } from "@/lib/emailData";
 import { format } from "date-fns";
 import { getThreadReminder, isReminderDormant } from "@/lib/reminders";
+import { isInboundMessage } from "@/lib/threadHelpers";
 
 type WaitingInput = Pick<Email, "status" | "thread_id" | "created_at"> & {
   direction?: string | null;
@@ -78,5 +79,125 @@ export function countNeedsReplyThreads(
       count += 1;
     }
   }
-  return count;
+  return count + getDueFollowUps(allEmails, todayStr).length;
+}
+
+const CLOSED_STATUSES = new Set(["deleted", "archived", "spam", "resolved"]);
+
+type FollowUpInput = {
+  id?: string;
+  status: string | null;
+  thread_id: string | null;
+  created_at: string | null;
+  direction?: string | null;
+  from_email?: string | null;
+  remind_on?: string | null;
+};
+
+/**
+ * Threads whose newest message is one Abu SENT (outbound, or status 'waiting')
+ * and whose reminder date has arrived (today or earlier). These return to
+ * "Needs My Reply" as follow-ups. A thread with no reminder, a future
+ * reminder, a customer reply newer than the reminder, or a closed newest row
+ * (deleted/archived/spam/resolved) is NOT included.
+ *
+ * Used by BOTH the Needs My Reply list and countNeedsReplyThreads so they
+ * cannot drift apart.
+ */
+export function getDueFollowUps<T extends FollowUpInput>(
+  rows: T[],
+  todayStr = format(new Date(), "yyyy-MM-dd"),
+): { key: string; newest: T; inbound: T | null }[] {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = row.thread_id || row.id;
+    if (!key) continue;
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  const result: { key: string; newest: T; inbound: T | null }[] = [];
+  groups.forEach((group, key) => {
+    const time = (r: T) => new Date(r.created_at || 0).getTime();
+    let newest = group[0];
+    let inbound: T | null = null;
+    for (const row of group) {
+      if (time(row) > time(newest)) newest = row;
+      if (isInboundMessage(row) && (!inbound || time(row) > time(inbound))) inbound = row;
+    }
+    const remindOn = getThreadReminder(group);
+    if (!remindOn || isReminderDormant(remindOn, todayStr)) return;
+    const sentLast = newest.direction === "outbound" || newest.status === "waiting";
+    if (!sentLast || CLOSED_STATUSES.has(newest.status || "")) return;
+    result.push({ key, newest, inbound });
+  });
+  return result;
+}
+
+/**
+ * The row shown in Needs My Reply for a due follow-up. When the newest row is
+ * a message Abu sent, we keep that row's id/status (so Archive and Delete act
+ * on it exactly as they do in Waiting on Them) but show the customer's name,
+ * subject, bucket and recipients, and drop the sent text from draft_response
+ * so Reply opens empty and addresses the customer, not Abu.
+ */
+export function toFollowUpRow<T extends Partial<Email> & { direction?: string | null }>(newest: T, inbound: T | null): T {
+  if (newest.direction !== "outbound") return newest;
+  const customer = inbound
+    ? {
+        from_name: inbound.from_name,
+        from_email: inbound.from_email,
+        subject: inbound.subject,
+        bucket: inbound.bucket,
+        to_recipients: inbound.to_recipients,
+        cc_recipients: inbound.cc_recipients,
+        to_email_all: inbound.to_email_all,
+        cc_emails: inbound.cc_emails,
+      }
+    : {};
+  return { ...newest, ...customer, draft_response: null };
+}
+
+/**
+ * The Needs My Reply list. The first part is the ORIGINAL logic from
+ * Inbox.tsx, moved here unchanged. Due follow-ups are added at the end.
+ */
+export function buildNeedsReplyEmails(
+  allEmails: Email[],
+  todayStr = format(new Date(), "yyyy-MM-dd"),
+): Email[] {
+  const waitingThreadIds = computeWaitingThreadIds(allEmails);
+  const threadEmailsMap = new Map<string, Email[]>();
+  allEmails.forEach((e) => {
+    if (!e.thread_id) return;
+    const arr = threadEmailsMap.get(e.thread_id);
+    if (arr) arr.push(e);
+    else threadEmailsMap.set(e.thread_id, [e]);
+  });
+
+  const getTime = (e: Email) => new Date(e.created_at || 0).getTime();
+  const matches = allEmails.filter(
+    (e) =>
+      (e.status === "pending" || e.status === "needs_response") &&
+      ((e as any).direction === "inbound" || !(e as any).direction) &&
+      (!e.thread_id || !waitingThreadIds.has(e.thread_id)) &&
+      !isReminderDormant(getThreadReminder(e.thread_id ? threadEmailsMap.get(e.thread_id) || [e] : [e]), todayStr),
+  );
+
+  const latestByThread = new Map<string, Email>();
+  const result: Email[] = [];
+  matches
+    .slice()
+    .sort((a, b) => getTime(b) - getTime(a))
+    .forEach((e) => {
+      if (!e.thread_id) {
+        result.push(e);
+      } else if (!latestByThread.has(e.thread_id)) {
+        latestByThread.set(e.thread_id, e);
+      }
+    });
+  latestByThread.forEach((e) => result.push(e));
+
+  const followUps = getDueFollowUps(allEmails, todayStr).map((f) => toFollowUpRow(f.newest, f.inbound));
+  return [...result, ...followUps].sort((a, b) => getTime(b) - getTime(a));
 }

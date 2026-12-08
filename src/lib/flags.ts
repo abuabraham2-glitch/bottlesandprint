@@ -1,6 +1,8 @@
 import type { BucketKey } from "@/lib/buckets";
 import { isInboundMessage } from "@/lib/threadHelpers";
 
+export const FOLLOW_UP_LABEL = "Follow up today";
+
 export function weekdayHoursBetween(startMs: number, endMs: number): number {
   if (endMs <= startMs) return 0;
   let hours = 0;
