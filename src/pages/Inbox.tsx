@@ -59,6 +59,8 @@ import { BUCKETS, countNewByBucket, normalizeBucket, type BucketKey } from "@/li
 import { weekdayHoursBetween, formatWait, threadClockStart, autoFlag } from "@/lib/flags";
 import { useDueFollowUps } from "@/lib/followUpData";
 import { FollowUpList } from "@/components/inbox/FollowUpList";
+import { differenceInCalendarDays, format, parseISO } from "date-fns";
+import { getThreadReminder, isReminderDormant, setThreadReminder } from "@/lib/reminders";
 import {
   getContributorCount,
   getShownContributorMessages,
@@ -73,8 +75,9 @@ type MainTab = "needs_reply" | "waiting" | "spam" | "archive";
 
 export default function Inbox() {
   const [mainTab, setMainTab] = useState<MainTab>("needs_reply");
-  const [selectedBucket, setSelectedBucket] = useState<BucketKey | "ALL" | "HOME" | "FOLLOWUPS">("HOME");
+  const [selectedBucket, setSelectedBucket] = useState<BucketKey | "ALL" | "HOME" | "FOLLOWUPS" | "REMINDERS">("HOME");
   const [nowMs, setNowMs] = useState(Date.now());
+  const todayStr = format(new Date(nowMs), "yyyy-MM-dd");
   const [searchQuery, setSearchQuery] = useState("");
   const [archiveFilterQuoted, setArchiveFilterQuoted] = useState(false);
   const [archiveFilterAttachments, setArchiveFilterAttachments] = useState(false);
@@ -129,6 +132,9 @@ export default function Inbox() {
     return Array.from(m.values());
   }, [activeEmails, archivedRaw, spamRaw]);
   const queryClient = useQueryClient();
+  useEffect(() => {
+    queryClient.invalidateQueries({ queryKey: ["inbox_counts"] });
+  }, [todayStr, queryClient]);
 
   useEffect(() => {
     const interval = setInterval(() => setNowMs(Date.now()), 60000);
@@ -193,7 +199,8 @@ export default function Inbox() {
       (e) =>
         (e.status === "pending" || e.status === "needs_response") &&
         ((e as any).direction === "inbound" || !(e as any).direction) &&
-        (!e.thread_id || !waitingThreadIds.has(e.thread_id)),
+        (!e.thread_id || !waitingThreadIds.has(e.thread_id)) &&
+        !isReminderDormant(getThreadReminder(e.thread_id ? threadEmailsMap.get(e.thread_id) || [e] : [e]), todayStr),
     );
 
     const latestByThread = new Map<string, Email>();
@@ -210,7 +217,7 @@ export default function Inbox() {
       });
     latestByThread.forEach((e) => result.push(e));
     return result.sort((a, b) => getTime(b) - getTime(a));
-  }, [allEmails, waitingThreadIds]);
+  }, [allEmails, waitingThreadIds, threadEmailsMap, todayStr]);
 
   const bucketCounts = useMemo(() => {
     const counts: Record<BucketKey, number> = {
@@ -258,6 +265,27 @@ export default function Inbox() {
     () => spamRaw,
     [spamRaw],
   );
+
+  const datedReminders = useMemo(() => {
+    const seen = new Set<string>();
+    const result: { email: Email; date: string }[] = [];
+    for (const email of allEmails) {
+      const key = email.thread_id || email.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rows = email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email];
+      const date = getThreadReminder(rows);
+      if (date) {
+        const newest = rows.reduce((a, b) => new Date(b.created_at || 0).getTime() > new Date(a.created_at || 0).getTime() ? b : a);
+        result.push({ email: newest, date });
+      }
+    }
+    return result.sort((a, b) => a.date.localeCompare(b.date));
+  }, [allEmails, threadEmailsMap]);
+  const undatedWaiting = useMemo(() => waitingEmails.filter((email) =>
+    !getThreadReminder(email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email])
+  ), [waitingEmails, threadEmailsMap]);
+  const showReminders = datedReminders.length > 0 || waitingEmails.length > 0;
 
   const archivedEmails = useMemo(() => {
     let list = archivedRaw;
@@ -317,7 +345,7 @@ export default function Inbox() {
   useEffect(() => {
     if (threadEmail) {
       const updated = allEmails.find((e) => e.id === threadEmail.id);
-      if (updated && updated.status !== threadEmail.status) {
+      if (updated && (updated.status !== threadEmail.status || updated.remind_on !== threadEmail.remind_on || updated.remind_set_at !== threadEmail.remind_set_at)) {
         setThreadEmail(updated);
       }
     }
@@ -614,9 +642,12 @@ export default function Inbox() {
           .in("status", ["pending", "needs_response"])
           .neq("id", id);
       }
+      if (email && !(await setThreadReminder(email, null))) toast.error("Couldn't clear the reminder");
+      if (email) queryClient.invalidateQueries({ queryKey: ["thread-messages", email.thread_id] });
     }
     queryClient.invalidateQueries({ queryKey: ["emails"] });
     toast.success(`Archived ${ids.length} email(s)`);
+    queryClient.invalidateQueries({ queryKey: ["inbox_counts"] });
     setArchiveLabelOpen(false);
     setArchiveLabelTargetIds([]);
     setSelectedIds(new Set());
@@ -820,7 +851,7 @@ export default function Inbox() {
         list = archivedEmails;
         break;
     }
-    if (mainTab === "needs_reply" && selectedBucket !== "ALL" && selectedBucket !== "HOME" && selectedBucket !== "FOLLOWUPS") {
+    if (mainTab === "needs_reply" && selectedBucket !== "ALL" && selectedBucket !== "HOME" && selectedBucket !== "FOLLOWUPS" && selectedBucket !== "REMINDERS") {
       list = list.filter((e) => normalizeBucket(e.bucket) === selectedBucket);
     }
     if (mainTab !== "archive" && searchQuery.trim()) {
@@ -966,9 +997,10 @@ export default function Inbox() {
                 )}
               </Button>
             ))}
-            {dueFollowUps.length > 0 && (
+            {(dueFollowUps.length > 0 || showReminders) && (
               <>
                 <div aria-hidden="true" className="self-stretch shrink-0 border-l border-border md:border-l-0 md:border-t md:my-2" />
+                {dueFollowUps.length > 0 && (
                 <Button
                   type="button"
                   variant="ghost"
@@ -979,6 +1011,15 @@ export default function Inbox() {
                   <span>Follow-ups to approve</span>
                   <span className="ml-auto tabular-nums">{dueFollowUps.length}</span>
                 </Button>
+                )}
+                {showReminders && (
+                  <Button type="button" variant="ghost" aria-pressed={selectedBucket === "REMINDERS"}
+                    onClick={() => setSelectedBucket("REMINDERS")}
+                    className={`min-h-[44px] shrink-0 justify-start rounded-full px-3 text-xs md:w-full ${selectedBucket === "REMINDERS" ? "bg-foreground text-background hover:bg-foreground hover:text-background" : "hover:bg-muted/40 hover:text-foreground"}`}>
+                    <span>Reminders</span>
+                    {datedReminders.length > 0 && <span className="ml-auto tabular-nums">{datedReminders.length}</span>}
+                  </Button>
+                )}
               </>
             )}
           </div>
@@ -1051,6 +1092,38 @@ export default function Inbox() {
       {/* Email list */}
       {mainTab === "needs_reply" && selectedBucket === "FOLLOWUPS" ? (
         <FollowUpList items={dueFollowUps} />
+      ) : mainTab === "needs_reply" && selectedBucket === "REMINDERS" ? (
+        <div className="space-y-6 font-sans">
+          {[
+            { title: "Reminders", rows: datedReminders },
+            { title: "No date yet", rows: undatedWaiting.map((email) => ({ email, date: null as string | null })) },
+          ].filter((group) => group.rows.length > 0).map((group) => (
+            <section key={group.title} aria-label={group.title}>
+              <h2 className="mb-2 text-sm font-semibold">{group.title}</h2>
+              <div className="space-y-1">
+                {group.rows.map(({ email, date }) => {
+                  const rows = (email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email]).slice()
+                    .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+                  const newest = rows[0];
+                  const inbound = rows.find(isInboundMessage);
+                  const outbound = rows.find((row) => (row as any).direction === "outbound");
+                  const name = inbound?.from_name || inbound?.from_email || outbound?.to_recipients || "Unknown";
+                  const due = date && !isReminderDormant(date, todayStr);
+                  const days = date ? differenceInCalendarDays(parseISO(todayStr), parseISO(date)) : 0;
+                  const label = date ? due ? days === 0 ? "Due today" : `Overdue ${days}d` : format(parseISO(date), "MMM d")
+                    : newest.created_at ? format(parseISO(newest.created_at), "MMM d") : "";
+                  return (
+                    <button key={email.thread_id || email.id} type="button" onClick={() => handleOpenEmail(newest)}
+                      className="flex min-h-[60px] w-full items-center gap-3 rounded-xl border px-4 py-3 text-left hover:bg-muted/40">
+                      <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{name}</span><span className="block truncate text-xs text-muted-foreground">{newest.subject}</span></span>
+                      <span className={`shrink-0 text-xs ${due ? "text-destructive" : "text-muted-foreground"}`}>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
       ) : showHomeLanding ? (
         <div className="text-center pt-24 pb-16 md:pt-32">
           <h2 className="font-serif text-3xl md:text-4xl">Hi Abu.</h2>
@@ -1079,7 +1152,7 @@ export default function Inbox() {
           <Mail size={32} className="mx-auto mb-2 opacity-50" />
           <p className="font-sans text-sm">
             {mainTab === "needs_reply"
-              ? selectedBucket !== "ALL" && selectedBucket !== "HOME" && selectedBucket !== "FOLLOWUPS" ? "Nothing in this bucket." : "No emails need your reply."
+              ? selectedBucket !== "ALL" && selectedBucket !== "HOME" && selectedBucket !== "FOLLOWUPS" && selectedBucket !== "REMINDERS" ? "Nothing in this bucket." : "No emails need your reply."
               : mainTab === "waiting"
                 ? "No emails waiting on them."
                 : mainTab === "spam"

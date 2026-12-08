@@ -1,5 +1,8 @@
 # Tasks
 
+- [x] Add thread reminder controls, reminder lists, and matching inbox/sidebar dormancy.
+- [x] Verify reminder helpers, send/archive safety, and desktop/mobile preview (71 tests passed; simulated writes only; live no-reminder counts both remain 87).
+
 - [x] Apply the uploaded email hooks and inbox tab sources without changing other email logic.
 - [x] Verify query behavior and the signed-in inbox tab flow (three tests passed; Archive and Spam loaded on demand).
 - [x] Add the display-only Needs My Reply bucket rail without changing other inbox behavior.

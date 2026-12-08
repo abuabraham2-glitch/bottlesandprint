@@ -1,4 +1,6 @@
 import type { Email } from "@/lib/emailData";
+import { format } from "date-fns";
+import { getThreadReminder, isReminderDormant } from "@/lib/reminders";
 
 type WaitingInput = Pick<Email, "status" | "thread_id" | "created_at"> & {
   direction?: string | null;
@@ -48,13 +50,22 @@ export function computeWaitingThreadIds(allEmails: WaitingInput[]): Set<string> 
  * This MUST stay in sync with the needsReplyEmails memo in src/pages/Inbox.tsx.
  */
 export function countNeedsReplyThreads(
-  allEmails: (Pick<Email, "status" | "thread_id" | "created_at"> & { direction?: string | null })[]
+  allEmails: (Pick<Email, "status" | "thread_id" | "created_at"> & { direction?: string | null; remind_on?: string | null })[],
+  todayStr = format(new Date(), "yyyy-MM-dd"),
 ): number {
   const waitingThreadIds = computeWaitingThreadIds(allEmails);
+  const rowsByThread = new Map<string, typeof allEmails>();
+  for (const row of allEmails) {
+    if (!row.thread_id) continue;
+    const rows = rowsByThread.get(row.thread_id) || [];
+    rows.push(row);
+    rowsByThread.set(row.thread_id, rows);
+  }
   const matches = allEmails.filter(e =>
     (e.status === "pending" || e.status === "needs_response") &&
     ((e as any).direction === "inbound" || !(e as any).direction) &&
-    (!e.thread_id || !waitingThreadIds.has(e.thread_id))
+    (!e.thread_id || !waitingThreadIds.has(e.thread_id)) &&
+    !isReminderDormant(getThreadReminder(e.thread_id ? rowsByThread.get(e.thread_id) || [e] : [e]), todayStr)
   );
 
   const seenThreads = new Set<string>();

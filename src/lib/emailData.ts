@@ -35,6 +35,8 @@ export interface Email {
   deleted_at: string | null;
   bucket: string | null;
   bucket_set_by: string | null;
+  remind_on: string | null;
+  remind_set_at: string | null;
 }
 export interface Call {
   id: string;
@@ -370,7 +372,7 @@ export function useInboxCounts() {
       // 'waiting' is excluded from the count.
       const { data: inboxRows } = await supabase
         .from("emails")
-        .select("status, thread_id, direction, is_read, created_at")
+        .select("status, thread_id, direction, is_read, created_at, remind_on")
         .in("status", ["pending", "needs_response", "waiting"]);
 
       /* activeInbox must see EACH candidate thread in full so the latest
@@ -393,7 +395,7 @@ export function useInboxCounts() {
       if (candidateThreadIds.length > 0) {
         const { data: fullThreadRows } = await supabase
           .from("emails")
-          .select("status, thread_id, direction, created_at")
+          .select("status, thread_id, direction, created_at, remind_on")
           .in("thread_id", candidateThreadIds);
         activeInbox = countNeedsReplyThreads((fullThreadRows || []) as any);
       }

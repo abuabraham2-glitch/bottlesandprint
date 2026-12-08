@@ -22,6 +22,7 @@ import {
   Tag,
   Check,
   Flag,
+  X,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -40,7 +41,9 @@ import {
   parseAttachments,
   getAttachmentUrl,
 } from "./InboxHelpers";
-import { format } from "date-fns";
+import { format, parseISO } from "date-fns";
+import { RemindMeMenu } from "./RemindMeMenu";
+import { getThreadReminder, setThreadReminder } from "@/lib/reminders";
 import { extractFirstName, isInboundMessage } from "@/lib/threadHelpers";
 import { messageGist, splitThread } from "@/lib/threadGist";
 import { BUCKETS, type BucketKey } from "@/lib/buckets";
@@ -103,7 +106,7 @@ export function ThreadView({
     staleTime: 60 * 1000,
   });
 
-  const { data: threadMessages = [] } = useQuery({
+  const { data: allThreadMessages = [] } = useQuery({
     queryKey: ["thread-messages", threadId],
     queryFn: async () => {
       const { data, error } = await supabase
@@ -112,7 +115,7 @@ export function ThreadView({
         .eq("thread_id", threadId as string)
         .order("created_at", { ascending: true });
       if (error) return [];
-      return (data || []).filter((r: any) => r.status !== "deleted" && r.status !== "spam");
+      return data || [];
     },
     enabled: !!threadId,
     staleTime: 60 * 1000,
@@ -141,6 +144,18 @@ export function ThreadView({
   }, [email?.id]);
 
   if (!email) return null;
+
+  const threadMessages = allThreadMessages.filter((r) => r.status !== "deleted" && r.status !== "spam");
+  const reminder = getThreadReminder(threadId ? allThreadMessages : [email]);
+  const changeReminder = async (date: string | null) => {
+    if (!(await setThreadReminder(email, date))) { toast.error("Couldn't save the reminder"); return; }
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["emails"] }),
+      queryClient.invalidateQueries({ queryKey: ["thread-messages", threadId] }),
+      queryClient.invalidateQueries({ queryKey: ["inbox_counts"] }),
+    ]);
+    toast.success(date ? `Reminder set for ${format(parseISO(date), "MMM d")}` : "Reminder cleared");
+  };
 
   const isViewingOlderMessage =
     !!originalEmailIdRef.current && originalEmailIdRef.current !== email.id && threadCount > 1;
@@ -399,7 +414,7 @@ export function ThreadView({
           </div>
         </div>
 
-        {(showMoveItem || showArchiveItem) && (
+        {(
           <div className="px-5 py-2 border-b flex items-center gap-2 flex-wrap shrink-0">
             {showMoveItem && (
               <div className="inline-flex items-center gap-2 rounded-md bg-muted px-3 py-1 text-xs font-semibold text-foreground">
@@ -447,6 +462,13 @@ export function ThreadView({
               )
             )}
             <div className="ml-auto flex items-center gap-2">
+              {reminder && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs">
+                  Reminder {format(parseISO(reminder), "MMM d")}
+                  <button type="button" aria-label="Clear reminder" onClick={() => changeReminder(null)} className="rounded p-1 hover:bg-muted/60"><X size={12} /></button>
+                </span>
+              )}
+              <RemindMeMenu value={reminder} onChange={changeReminder} />
               {showMoveItem && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>

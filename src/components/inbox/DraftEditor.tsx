@@ -8,6 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Send, Archive, Trash2, Paperclip, ExternalLink, RotateCw } from "lucide-react";
 import { toast } from "sonner";
+import { RemindMeMenu } from "./RemindMeMenu";
+import { setThreadReminder } from "@/lib/reminders";
 import { AttachmentPicker, AttachedFile } from "@/components/AttachmentPicker";
 import { FormattingToolbar } from "@/components/FormattingToolbar";
 import { TemplateShortcuts } from "@/components/TemplateShortcuts";
@@ -32,6 +34,7 @@ interface DraftEditorProps {
 export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorProps) {
   const editRef = useRef<HTMLDivElement>(null);
   const [attachments, setAttachments] = useState<AttachedFile[]>([]);
+  const [pendingRemindOn, setPendingRemindOn] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [toValue, setToValue] = useState("");
@@ -50,6 +53,7 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
     setCcValue(replyAllCc || email.cc_recipients || "");
     setSubjectValue(`Re: ${email.subject || ""}`);
     setAttachments([]);
+    setPendingRemindOn(null);
   }, [email?.id]);
 
   const threadId = email?.thread_id ?? null;
@@ -111,7 +115,7 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
       // (emails_gmail_id_key) rejects the insert, silently dropping the outbound row.
       const sentGmailId = sendResult?.gmail_message_id ?? null;
       // Insert the reply as its own outbound message row so it appears in the thread
-      await supabase.from("emails").insert({
+      const { data: sentRow, error: insertError } = await supabase.from("emails").insert({
         thread_id: email.thread_id,
         gmail_id: sentGmailId,
         from_name: "Abu Mathew Abraham",
@@ -125,7 +129,17 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
         status: "approved_sent",
         approved_sent_at: sentAt,
         created_at: sentAt,
-      } as any);
+      } as any).select("id,thread_id").single();
+      if (!insertError && sentRow) {
+        // A standalone reply is a new row; clear/set both standalone messages.
+        const reminderSaved = await setThreadReminder(email, pendingRemindOn);
+        const replyReminderSaved = email.thread_id ? true : await setThreadReminder(sentRow, pendingRemindOn);
+        if (!reminderSaved || !replyReminderSaved) toast.error("Email sent, but the reminder wasn't saved.");
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["thread-messages", email.thread_id] }),
+          queryClient.invalidateQueries({ queryKey: ["inbox_counts"] }),
+        ]);
+      }
       // Mark the original inbound email resolved WITHOUT flipping its direction (that flip was corrupting the customer's row)
       await supabase
         .from("emails")
@@ -284,6 +298,11 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
         .in("status", ["pending", "needs_response"])
         .neq("id", email.id);
     }
+    if (!(await setThreadReminder(email, null))) toast.error("Couldn't clear the reminder");
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["thread-messages", email.thread_id] }),
+      queryClient.invalidateQueries({ queryKey: ["inbox_counts"] }),
+    ]);
     await queryClient.invalidateQueries({ queryKey: ["emails"] });
     toast.success("Archived");
     onClose();
@@ -406,6 +425,7 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
             >
               <Send size={12} /> Send
             </Button>
+            <RemindMeMenu value={pendingRemindOn} onChange={setPendingRemindOn} showSelectedDate disabled={sending} />
             <Button
               size="sm"
               variant="outline"
