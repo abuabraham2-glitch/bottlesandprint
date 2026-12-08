@@ -464,6 +464,8 @@ export type Database = {
           po_received_at: string | null
           quote_data: Json | null
           quoted_at: string | null
+          remind_on: string | null
+          remind_set_at: string | null
           resolved_at: string | null
           same_company_alert: string | null
           same_company_link_id: string | null
@@ -512,6 +514,8 @@ export type Database = {
           po_received_at?: string | null
           quote_data?: Json | null
           quoted_at?: string | null
+          remind_on?: string | null
+          remind_set_at?: string | null
           resolved_at?: string | null
           same_company_alert?: string | null
           same_company_link_id?: string | null
@@ -559,6 +563,8 @@ export type Database = {
           po_received_at?: string | null
           quote_data?: Json | null
           quoted_at?: string | null
+          remind_on?: string | null
+          remind_set_at?: string | null
           resolved_at?: string | null
           same_company_alert?: string | null
           same_company_link_id?: string | null
