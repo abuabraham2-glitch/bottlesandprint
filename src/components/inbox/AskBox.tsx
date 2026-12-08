@@ -126,15 +126,15 @@ export function AskBox({ threads, followUpsToApprove, now, onOpen, onGoBucket }:
   }
 
   return (
-    <div className="mx-auto mt-6 max-w-xl font-sans">
-      <div className="flex flex-wrap justify-center gap-2">
+    <div className="mt-6 max-w-xl font-sans">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {questions.map((q) => (
           <button
             key={q.key}
             type="button"
             aria-pressed={open === q.key}
             onClick={() => setOpen(open === q.key ? null : q.key)}
-            className={`min-h-[44px] rounded-full border px-4 text-sm ${open === q.key ? "bg-foreground text-background" : "hover:bg-muted/40"}`}
+            className={`min-h-[56px] w-full rounded-full border-2 border-foreground/40 px-5 text-sm font-medium ${open === q.key ? "border-foreground bg-foreground text-background" : "hover:border-foreground hover:bg-muted/40"}`}
           >
             {q.label}
           </button>

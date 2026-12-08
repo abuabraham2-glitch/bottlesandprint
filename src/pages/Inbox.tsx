@@ -1139,7 +1139,7 @@ export default function Inbox() {
           ))}
         </div>
       ) : showHomeLanding ? (
-        <div className="text-center pt-24 pb-16 md:pt-32">
+        <div className="max-w-xl pt-16 pb-16 text-left">
           <h2 className="font-serif text-3xl md:text-4xl">Hi Abu.</h2>
           <AskBox
             threads={askThreads}
@@ -1152,7 +1152,7 @@ export default function Inbox() {
             onGoBucket={(key) => setSelectedBucket(key)}
           />
           {totalNew > 0 ? (
-            <div className="mx-auto mt-3 max-w-md font-sans text-sm">
+            <div className="mt-6 max-w-xl font-sans text-sm">
               <p className="text-muted-foreground">
                 {totalNew === 1 ? "1 thread has something new since you last looked." : `${totalNew} threads with something new since you last looked.`}
               </p>
