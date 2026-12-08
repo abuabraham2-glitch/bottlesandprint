@@ -124,13 +124,13 @@ describe("Step 4: due reminders return to Needs My Reply", () => {
     expect(f.draft_response).toBeNull();
   });
 
-  it("a standalone sent message and a moved-to-waiting row come back correctly", () => {
+  it("a standalone sent message and a moved-to-waiting row come back with an empty draft", () => {
     const list = buildNeedsReplyEmails(asEmails(withReminders), TODAY);
     const k = list.find((e) => e.id === "k1")!;
     expect(k.from_email).toBe("pat@client.com");
     expect(k.draft_response).toBeNull();
     const m = list.find((e) => e.id === "m1")!;
-    expect(m.draft_response).toBe("parked draft");
+    expect(m.draft_response).toBeNull();
     expect(m.status).toBe("waiting");
   });
 
@@ -138,5 +138,49 @@ describe("Step 4: due reminders return to Needs My Reply", () => {
     const rows = JSON.parse(JSON.stringify(withReminders));
     buildNeedsReplyEmails(asEmails(rows), TODAY);
     expect(rows).toEqual(JSON.parse(JSON.stringify(withReminders)));
+  });
+
+  it("returned follow-ups are listed first, most overdue first, before newer normal rows", () => {
+    const ids = buildNeedsReplyEmails(asEmails(withReminders), TODAY).map((e) => e.id);
+    expect(ids.slice(0, 3)).toEqual(["k1", "m1", "f2"]);
+  });
+});
+
+/* Shapes taken from the real data (Dec 8 test). */
+const realWorld = [
+  /* w: all customer-side rows; newest row is RESOLVED, an older row is 'waiting' */
+  row({ id: "w1", thread_id: "w", status: "archived", created_at: "2026-04-30T20:00:00Z", ...customer, remind_on: TODAY }),
+  row({ id: "w2", thread_id: "w", status: "waiting", created_at: "2026-07-02T15:00:00Z", draft_response: "parked draft", ...customer, remind_on: TODAY }),
+  row({ id: "w3", thread_id: "w", status: "resolved", created_at: "2026-08-01T17:00:00Z", ...customer, remind_on: TODAY }),
+  /* x: two sent rows only; newest is ARCHIVED, the older one is still open */
+  row({ id: "x1", thread_id: "x", status: "approved_sent", created_at: "2026-04-21T15:00:00Z", from_email: "sydney@client.com", from_name: "Sydney", direction: "outbound", draft_response: "SENT TEXT", remind_on: "2026-12-01" }),
+  row({ id: "x2", thread_id: "x", status: "archived", created_at: "2026-05-05T15:00:00Z", from_email: "sydney@client.com", direction: "outbound", remind_on: "2026-12-01" }),
+  /* y: an older customer message is still pending, so it already shows as a normal row: never listed twice */
+  row({ id: "y1", thread_id: "y", status: "pending", created_at: "2026-11-01T09:00:00Z", ...customer, remind_on: TODAY }),
+  row({ id: "y2", thread_id: "y", status: "approved_sent", created_at: "2026-11-02T09:00:00Z", ...abu, remind_on: TODAY }),
+  row({ id: "y3", thread_id: "y", status: "resolved", created_at: "2026-11-03T09:00:00Z", ...customer, remind_on: TODAY }),
+];
+
+describe("Step 4b: real-data shapes", () => {
+  it("uses the latest OPEN message, like the Waiting list, not the newest message overall", () => {
+    const due = getDueFollowUps(realWorld, TODAY);
+    expect(due.map((f) => f.key)).toEqual(["x", "w"]);
+    expect(due.map((f) => f.newest.id)).toEqual(["x1", "w2"]);
+  });
+
+  it("lists each thread once, follow-ups first, and the count matches the list", () => {
+    const emails = asEmails(realWorld);
+    const list = buildNeedsReplyEmails(emails, TODAY);
+    expect(list.map((e) => e.id)).toEqual(["x1", "w2", "y1"]);
+    expect(countNeedsReplyThreads(realWorld as any, TODAY)).toBe(3);
+    expect(list.find((e) => e.id === "w2")!.draft_response).toBeNull();
+    expect(list.find((e) => e.id === "x1")!.draft_response).toBeNull();
+    expect(list.find((e) => e.id === "x1")!.from_email).toBe("sydney@client.com");
+  });
+
+  it("returns nothing and changes nothing once the reminders are cleared", () => {
+    const cleared = realWorld.map((r) => ({ ...r, remind_on: null }));
+    expect(getDueFollowUps(cleared, TODAY)).toEqual([]);
+    expect(buildNeedsReplyEmails(asEmails(cleared), TODAY)).toEqual(legacyNeedsReply(asEmails(cleared), TODAY));
   });
 });

@@ -819,6 +819,8 @@ export default function Inbox() {
     ? (needsReplyEmails.find((e) => threadEmail.thread_id ? e.thread_id === threadEmail.thread_id : e.id === threadEmail.id) ?? threadEmail)
     : null;
   const panelFlag = mainTab === "needs_reply" && panelRow ? getRowFlag(panelRow) : null;
+  /* A due follow-up always opens as its cleaned row (blank Reply), even when it was opened from the Reminders list. */
+  const openEmail = threadEmail && panelRow && dueFollowUpKeys.has(threadEmail.thread_id || threadEmail.id) ? panelRow : threadEmail;
 
   // Get displayed emails for current tab
   const displayedEmails = useMemo(() => {
@@ -1431,7 +1433,7 @@ export default function Inbox() {
 
       {/* Thread View */}
       <ThreadView
-        email={threadEmail}
+        email={openEmail}
         onClose={() => {
           setThreadEmail(null);
           setCrossThreadBack(null);

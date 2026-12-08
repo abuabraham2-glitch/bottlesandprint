@@ -95,19 +95,23 @@ type FollowUpInput = {
 };
 
 /**
- * Threads whose newest message is one Abu SENT (outbound, or status 'waiting')
- * and whose reminder date has arrived (today or earlier). These return to
- * "Needs My Reply" as follow-ups. A thread with no reminder, a future
- * reminder, a customer reply newer than the reminder, or a closed newest row
- * (deleted/archived/spam/resolved) is NOT included.
+ * Threads that return to "Needs My Reply" as follow-ups: the thread's reminder
+ * date is today or earlier AND its latest NON-closed message (closed =
+ * deleted/archived/spam/resolved, the same rule the Waiting list uses) is one
+ * Abu sent (outbound) or a row moved to Waiting.
  *
- * Used by BOTH the Needs My Reply list and countNeedsReplyThreads so they
- * cannot drift apart.
+ * Not included: no reminder, a future reminder, a customer reply newer than the
+ * reminder (the reminder is read from the newest row), a thread with no open
+ * message left, or a thread that already shows as a normal Needs My Reply row.
+ *
+ * Used by the Needs My Reply list, the flag logic AND countNeedsReplyThreads so
+ * they cannot drift apart. Most overdue first.
  */
 export function getDueFollowUps<T extends FollowUpInput>(
   rows: T[],
   todayStr = format(new Date(), "yyyy-MM-dd"),
-): { key: string; newest: T; inbound: T | null }[] {
+): { key: string; newest: T; inbound: T | null; remindOn: string }[] {
+  const waitingThreadIds = computeWaitingThreadIds(rows);
   const groups = new Map<string, T[]>();
   for (const row of rows) {
     const key = row.thread_id || row.id;
@@ -116,46 +120,56 @@ export function getDueFollowUps<T extends FollowUpInput>(
     if (group) group.push(row);
     else groups.set(key, [row]);
   }
-  const result: { key: string; newest: T; inbound: T | null }[] = [];
+  const time = (r: T) => new Date(r.created_at || 0).getTime();
+  const result: { key: string; newest: T; inbound: T | null; remindOn: string }[] = [];
   groups.forEach((group, key) => {
-    const time = (r: T) => new Date(r.created_at || 0).getTime();
-    let newest = group[0];
-    let inbound: T | null = null;
-    for (const row of group) {
-      if (time(row) > time(newest)) newest = row;
-      if (isInboundMessage(row) && (!inbound || time(row) > time(inbound))) inbound = row;
-    }
     const remindOn = getThreadReminder(group);
     if (!remindOn || isReminderDormant(remindOn, todayStr)) return;
-    const sentLast = newest.direction === "outbound" || newest.status === "waiting";
-    if (!sentLast || CLOSED_STATUSES.has(newest.status || "")) return;
-    result.push({ key, newest, inbound });
+
+    let latestOpen: T | null = null;
+    let inbound: T | null = null;
+    for (const row of group) {
+      if (!CLOSED_STATUSES.has(row.status || "") && (!latestOpen || time(row) > time(latestOpen))) latestOpen = row;
+      if (isInboundMessage(row) && (!inbound || time(row) > time(inbound))) inbound = row;
+    }
+    if (!latestOpen) return;
+    if (!(latestOpen.direction === "outbound" || latestOpen.status === "waiting")) return;
+
+    const alreadyNormalRow =
+      (!!group[0].thread_id && !waitingThreadIds.has(key)) &&
+      group.some(
+        (r) =>
+          (r.status === "pending" || r.status === "needs_response") &&
+          (r.direction === "inbound" || !r.direction),
+      );
+    if (alreadyNormalRow) return;
+
+    result.push({ key, newest: latestOpen, inbound, remindOn });
   });
-  return result;
+  return result.sort((a, b) => a.remindOn.localeCompare(b.remindOn) || time(b.newest) - time(a.newest));
 }
 
 /**
- * The row shown in Needs My Reply for a due follow-up. When the newest row is
- * a message Abu sent, we keep that row's id/status (so Archive and Delete act
- * on it exactly as they do in Waiting on Them) but show the customer's name,
- * subject, bucket and recipients, and drop the sent text from draft_response
- * so Reply opens empty and addresses the customer, not Abu.
+ * The row shown in Needs My Reply for a due follow-up. Same row id and status as
+ * the Waiting list uses (so Archive and Delete behave the same). draft_response
+ * is always emptied so Reply opens blank, never with an old sent message or a
+ * parked draft. When the row is one Abu sent and the thread has a customer
+ * message, the customer's name, subject, bucket and recipients are shown.
  */
 export function toFollowUpRow<T extends Partial<Email> & { direction?: string | null }>(newest: T, inbound: T | null): T {
-  if (newest.direction !== "outbound") return newest;
-  const customer = inbound
-    ? {
-        from_name: inbound.from_name,
-        from_email: inbound.from_email,
-        subject: inbound.subject,
-        bucket: inbound.bucket,
-        to_recipients: inbound.to_recipients,
-        cc_recipients: inbound.cc_recipients,
-        to_email_all: inbound.to_email_all,
-        cc_emails: inbound.cc_emails,
-      }
-    : {};
-  return { ...newest, ...customer, draft_response: null };
+  if (newest.direction !== "outbound" || !inbound) return { ...newest, draft_response: null };
+  return {
+    ...newest,
+    from_name: inbound.from_name,
+    from_email: inbound.from_email,
+    subject: inbound.subject,
+    bucket: inbound.bucket,
+    to_recipients: inbound.to_recipients,
+    cc_recipients: inbound.cc_recipients,
+    to_email_all: inbound.to_email_all,
+    cc_emails: inbound.cc_emails,
+    draft_response: null,
+  };
 }
 
 /**
@@ -198,6 +212,7 @@ export function buildNeedsReplyEmails(
     });
   latestByThread.forEach((e) => result.push(e));
 
+  /* Due follow-ups go FIRST (most overdue first) so they are never buried. */
   const followUps = getDueFollowUps(allEmails, todayStr).map((f) => toFollowUpRow(f.newest, f.inbound));
-  return [...result, ...followUps].sort((a, b) => getTime(b) - getTime(a));
+  return [...followUps, ...result.sort((a, b) => getTime(b) - getTime(a))];
 }
