@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { format } from "date-fns";
 import { BUCKETS, type BucketKey } from "@/lib/buckets";
 import { formatWait } from "@/lib/flags";
@@ -13,13 +13,19 @@ interface AskBoxProps {
   now: Date;
   onOpen: (id: string) => void;
   onGoBucket: (key: BucketKey | "FOLLOWUPS") => void;
+  /** Tells the page when an answer is showing, so it can hide the older summary. */
+  onOpenChange?: (open: boolean) => void;
 }
 
 const bucketLabel = (key: BucketKey) => BUCKETS.find((b) => b.key === key)?.label ?? key;
 const MAX_ROWS = 10;
 
-export function AskBox({ threads, followUpsToApprove, now, onOpen, onGoBucket }: AskBoxProps) {
+export function AskBox({ threads, followUpsToApprove, now, onOpen, onGoBucket, onOpenChange }: AskBoxProps) {
   const [open, setOpen] = useState<Question | null>(null);
+  useEffect(() => {
+    onOpenChange?.(open !== null);
+  }, [open]);
+  useEffect(() => () => onOpenChange?.(false), []);
   const questions: { key: Question; label: string }[] = [
     { key: "left", label: "What's left today?" },
     { key: "start", label: "What should I start with?" },
@@ -55,7 +61,9 @@ export function AskBox({ threads, followUpsToApprove, now, onOpen, onGoBucket }:
   );
 
   let answer: JSX.Element | null = null;
+  let title = "";
   if (open === "left") {
+    title = "What's left today";
     const r = leftToday(threads, followUpsToApprove);
     answer =
       r.total === 0 && r.followUpsToApprove === 0 ? (
@@ -82,9 +90,9 @@ export function AskBox({ threads, followUpsToApprove, now, onOpen, onGoBucket }:
       );
   } else if (open === "start") {
     const r = startWith(threads);
+    title = r.first ? `Start with ${r.then.length + 1 === 1 ? "this one" : `these ${r.then.length + 1}`}` : "Start with";
     answer = r.first ? (
       <div className="space-y-2">
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Start with</p>
         {row(r.first, waitingReason(r.first))}
         {r.then.length > 0 && (
           <>
@@ -97,6 +105,7 @@ export function AskBox({ threads, followUpsToApprove, now, onOpen, onGoBucket }:
       <p className="text-sm text-muted-foreground">Nothing needs a reply.</p>
     );
   } else if (open === "new") {
+    title = "New since this morning";
     const items = newSinceMorning(threads, now);
     const since = now.getHours() >= 8 ? "8:00 AM" : "midnight";
     answer =
@@ -111,6 +120,7 @@ export function AskBox({ threads, followUpsToApprove, now, onOpen, onGoBucket }:
         </div>
       );
   } else if (open === "wait") {
+    title = `Can wait until ${waitUntilLabel(now)}`;
     const items = canWait(threads);
     answer =
       items.length === 0 ? (
@@ -141,11 +151,14 @@ export function AskBox({ threads, followUpsToApprove, now, onOpen, onGoBucket }:
         ))}
       </div>
       {answer && (
-        <div className="mt-4 text-left">
+        <div className="mt-4 rounded-xl border-2 border-foreground bg-background p-4 text-left">
+          <div className="mb-3 flex items-center justify-between">
+            <span className="text-base font-medium">{title}</span>
+            <button type="button" onClick={() => setOpen(null)} className="text-xs text-muted-foreground underline">
+              Close
+            </button>
+          </div>
           {answer}
-          <button type="button" onClick={() => setOpen(null)} className="mt-3 text-xs text-muted-foreground underline">
-            Close
-          </button>
         </div>
       )}
     </div>

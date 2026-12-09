@@ -86,8 +86,9 @@ describe("ask box: what can wait", () => {
       t({ id: "red", bucket: "GENERAL", red: true, waitHours: 5 }),
       t({ id: "order", bucket: "ORDER", waitHours: 1 }),
       t({ id: "old-art", bucket: "ARTWORK", waitHours: 24 }),
+      t({ id: "old-fyi", bucket: "FYI", waitHours: 400 }),
       t({ id: "fu", bucket: "GENERAL", followUp: true, red: true, waitHours: 0 }),
     ];
-    expect(canWait(threads).map((x) => x.id)).toEqual(["ok-gen", "ok-bill", "ok-fyi"]);
+    expect(canWait(threads).map((x) => x.id)).toEqual(["ok-gen", "ok-bill", "old-fyi", "ok-fyi"]);
   });
 });

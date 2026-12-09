@@ -74,9 +74,9 @@ export function startWith(threads: AskThread[]): { first: AskThread | null; then
   return { first: sorted[0] || null, then: sorted.slice(1, 3) };
 }
 
-/** Can wait: not red, not Order related, waited under 24 business hours. */
+/** Can wait: not red, not Order related, and waited under 24 business hours. FYI always can wait, however old. */
 export function canWait(threads: AskThread[]): AskThread[] {
   return threads
-    .filter((t) => !t.red && !t.followUp && t.bucket !== "ORDER" && t.waitHours < 24)
+    .filter((t) => !t.red && !t.followUp && t.bucket !== "ORDER" && (t.bucket === "FYI" || t.waitHours < 24))
     .sort((a, b) => bucketRank(a.bucket) - bucketRank(b.bucket) || b.waitHours - a.waitHours || a.id.localeCompare(b.id));
 }

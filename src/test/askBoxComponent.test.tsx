@@ -40,4 +40,12 @@ describe("AskBox", () => {
     fireEvent.click(screen.getByText("Follow-ups to approve"));
     expect(onGo).toHaveBeenCalledWith("FOLLOWUPS");
   });
+  it("tells the page when an answer is open and when it closes", () => {
+    const onOpenChange = vi.fn();
+    render(<AskBox threads={[th({ id: "a" })]} followUpsToApprove={0} now={TUE} onOpen={vi.fn()} onGoBucket={vi.fn()} onOpenChange={onOpenChange} />);
+    fireEvent.click(screen.getByText("What can wait until tomorrow?"));
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByText("Close"));
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  });
 });

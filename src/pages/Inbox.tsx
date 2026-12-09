@@ -79,6 +79,7 @@ export default function Inbox() {
   const [mainTab, setMainTab] = useState<MainTab>("needs_reply");
   const [selectedBucket, setSelectedBucket] = useState<BucketKey | "ALL" | "HOME" | "FOLLOWUPS" | "REMINDERS">("HOME");
   const [nowMs, setNowMs] = useState(Date.now());
+  const [askOpen, setAskOpen] = useState(false);
   const todayStr = format(new Date(nowMs), "yyyy-MM-dd");
   const [searchQuery, setSearchQuery] = useState("");
   const [archiveFilterQuoted, setArchiveFilterQuoted] = useState(false);
@@ -1150,8 +1151,9 @@ export default function Inbox() {
               if (target) handleOpenEmail(target);
             }}
             onGoBucket={(key) => setSelectedBucket(key)}
+            onOpenChange={setAskOpen}
           />
-          {totalNew > 0 ? (
+          {askOpen ? null : totalNew > 0 ? (
             <div className="mt-6 max-w-xl font-sans text-sm">
               <p className="text-muted-foreground">
                 {totalNew === 1 ? "1 thread has something new since you last looked." : `${totalNew} threads with something new since you last looked.`}
