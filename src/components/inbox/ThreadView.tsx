@@ -145,7 +145,14 @@ export function ThreadView({
 
   if (!email) return null;
 
-  const threadMessages = allThreadMessages.filter((r) => r.status !== "deleted" && r.status !== "spam");
+  const threadMessages = allThreadMessages
+    .filter((r) => r.status !== "deleted" && r.status !== "spam")
+    .slice()
+    .sort(
+      (a: any, b: any) =>
+        new Date(a.original_sent_at || a.created_at || 0).getTime() -
+        new Date(b.original_sent_at || b.created_at || 0).getTime()
+    );
   const reminder = getThreadReminder(threadId ? allThreadMessages : [email]);
   const changeReminder = async (date: string | null) => {
     if (!(await setThreadReminder(email, date))) { toast.error("Couldn't save the reminder"); return; }
