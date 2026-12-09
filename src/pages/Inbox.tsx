@@ -63,6 +63,8 @@ import { AskBox } from "@/components/inbox/AskBox";
 import type { AskThread } from "@/lib/askBox";
 import { differenceInCalendarDays, format, parseISO } from "date-fns";
 import { getThreadReminder, isReminderDormant, setThreadReminder } from "@/lib/reminders";
+import { locateThread } from "@/lib/emailLocation";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   getContributorCount,
   getShownContributorMessages,
@@ -135,6 +137,11 @@ export default function Inbox() {
     return Array.from(m.values());
   }, [activeEmails, archivedRaw, spamRaw]);
   const queryClient = useQueryClient();
+  const routerLocation = useLocation();
+  const routerNavigate = useNavigate();
+  const [pendingOpenId, setPendingOpenId] = useState<string | null>(
+    () => (routerLocation.state as { openEmailId?: string } | null)?.openEmailId ?? null,
+  );
   useEffect(() => {
     queryClient.invalidateQueries({ queryKey: ["inbox_counts"] });
   }, [todayStr, queryClient]);
@@ -275,6 +282,41 @@ export default function Inbox() {
     !getThreadReminder(email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email])
   ), [waitingEmails, threadEmailsMap]);
   const showReminders = datedReminders.length > 0 || undatedWaiting.length > 0;
+
+  /* "Open in Inbox" from Search: jump to where the thread lives and open it. */
+  useEffect(() => {
+    if (!pendingOpenId || isLoading) return;
+    let cancelled = false;
+    (async () => {
+      let row = allEmails.find((e) => e.id === pendingOpenId);
+      if (!row) {
+        const { data } = await supabase.from("emails").select("*").eq("id", pendingOpenId).single();
+        row = (data as unknown as Email) || undefined;
+      }
+      if (cancelled) return;
+      setPendingOpenId(null);
+      routerNavigate("/inbox", { replace: true, state: null });
+      if (!row) {
+        toast.error("Couldn't find that email");
+        return;
+      }
+      const loc = locateThread(row, needsReplyEmails, [...datedReminders.map((r) => r.email), ...undatedWaiting]);
+      if (loc.kind === "trash") {
+        routerNavigate("/trash");
+        return;
+      }
+      if (loc.kind === "spam") setMainTab("spam");
+      else if (loc.kind === "archive") setMainTab("archive");
+      else {
+        setMainTab("needs_reply");
+        setSelectedBucket(loc.kind === "reminders" ? "REMINDERS" : loc.bucket);
+      }
+      setThreadEmail(loc.kind === "needs_reply" || loc.kind === "reminders" ? loc.open : row);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingOpenId, isLoading, allEmails, needsReplyEmails, datedReminders, undatedWaiting]);
 
   const archivedEmails = useMemo(() => {
     let list = archivedRaw;

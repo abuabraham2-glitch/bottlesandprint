@@ -9,6 +9,7 @@ import { Search, Paperclip, Mail, Users, X, Send, Edit } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { sendEmailViaWebhook, Email } from "@/lib/emailData";
+import { rowLocationLabel } from "@/lib/emailLocation";
 import { format } from "date-fns";
 import { toast } from "sonner";
 import {
@@ -366,6 +367,9 @@ export default function SearchResults({ searchQuery }: SearchResultsProps) {
                 <td className="p-3 font-medium">{e.from_name || e.from_email}</td>
                 <td className="p-3">
                   <div>{e.subject}</div>
+                  {rowLocationLabel(e as any) && (
+                    <div className="mt-0.5 text-xs text-muted-foreground font-sans">{rowLocationLabel(e as any)}</div>
+                  )}
                   {showSnippet && renderThreadSnippet(e.thread_id)}
                 </td>
                 <td className="p-3 text-muted-foreground max-w-xs truncate">{extractSnippet(stripN8nFooter(e.body || ""), 60) || "—"}</td>
@@ -435,6 +439,9 @@ export default function SearchResults({ searchQuery }: SearchResultsProps) {
                   <span>•</span>
                   <span>{formatTime((detailEmail.direction === "outbound" && (detailEmail as any).approved_sent_at) ? (detailEmail as any).approved_sent_at : detailEmail.created_at)}</span>
                 </div>
+                {rowLocationLabel(detailEmail as any) && (
+                  <Badge variant="outline" className="w-fit text-xs font-sans">{rowLocationLabel(detailEmail as any)}</Badge>
+                )}
               </SheetHeader>
               <div className="flex-1 overflow-y-auto p-6 space-y-5">
                 {renderThreadSnippet(detailEmail.thread_id)}
@@ -455,7 +462,7 @@ export default function SearchResults({ searchQuery }: SearchResultsProps) {
                 })()}
               </div>
               <div className="border-t p-4 flex items-center gap-2 flex-wrap bg-background shrink-0">
-                <Button size="sm" variant="outline" className="rounded-xl gap-1 text-xs" onClick={() => { setDetailEmail(null); navigate("/inbox"); }}>
+                <Button size="sm" variant="outline" className="rounded-xl gap-1 text-xs" onClick={() => { const openId = detailEmail.id; setDetailEmail(null); navigate("/inbox", { state: { openEmailId: openId } }); }}>
                   <Mail size={12} /> Open in Inbox
                 </Button>
               </div>
