@@ -202,9 +202,9 @@ export default function Inbox() {
     const shown: "none" | "hollow" | "solid" = anyUrgent || auto === "solid" ? "solid" : auto === "hollow" ? "hollow" : "none";
     const flagTitle = followUp ? FOLLOW_UP_LABEL
       : auto === "solid"
-      ? bucket === "QUOTE_NEEDED" ? "Quote needed" : "Overdue"
+      ? "Quote needed"
       : shown === "solid" ? "Flagged by you — click to remove"
-      : shown === "hollow" ? "On the clock — click to flag now" : "Flag this thread";
+      : "Flag this thread";
     return { auto, shown, waitHours, flagTitle, bucket, anyUrgent, followUp };
   };
 

@@ -53,8 +53,7 @@ export function threadClockStart(siblings: readonly ClockEmail[], fallbackMs: nu
   return earliest === Infinity ? fallbackMs : earliest;
 }
 
-export function autoFlag(bucket: BucketKey, waitHours: number): "none" | "hollow" | "solid" {
+export function autoFlag(bucket: BucketKey, _waitHours: number): "none" | "hollow" | "solid" {
   if (bucket === "QUOTE_NEEDED") return "solid";
-  if (bucket === "GENERAL") return waitHours >= 24 ? "solid" : "hollow";
   return "none";
 }
