@@ -54,6 +54,7 @@ interface ThreadViewProps {
   onOpenDraft: (email: Email) => void;
   onNavigateToEmail: (id: string) => void;
   onArchive?: (email: Email) => void;
+  onUnarchive?: (email: Email) => void;
   onDelete?: (email: Email) => void;
   onUpdateLabel?: (emailId: string, label: string | null) => void;
   onMoveToWaiting?: (email: Email) => void;
@@ -72,6 +73,7 @@ export function ThreadView({
   onOpenDraft,
   onNavigateToEmail,
   onArchive,
+  onUnarchive,
   onDelete,
   onUpdateLabel,
   onMoveToWaiting,
@@ -510,6 +512,11 @@ export function ThreadView({
               {showArchiveItem && (
                 <Button size="sm" variant="outline" className="rounded-xl gap-1 text-xs h-9" onClick={handleArchive}>
                   <Archive size={12} /> Archive
+                </Button>
+              )}
+              {email.status === "resolved" && onUnarchive && (
+                <Button size="sm" variant="outline" className="rounded-xl gap-1 text-xs h-9" onClick={() => onUnarchive(email)}>
+                  <ArrowLeft size={12} /> Move back to inbox
                 </Button>
               )}
             </div>

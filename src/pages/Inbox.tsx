@@ -39,7 +39,10 @@ import {
   RefreshCw,
   ShieldOff,
   CheckCircle,
+  Info,
 } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Portal as TooltipPortal } from "@radix-ui/react-tooltip";
 import { toast } from "sonner";
 import { AttachmentPicker, AttachedFile } from "@/components/AttachmentPicker";
 import { FormattingToolbar } from "@/components/FormattingToolbar";
@@ -76,6 +79,31 @@ import {
 } from "@/lib/threadHelpers";
 
 type MainTab = "needs_reply" | "waiting" | "spam" | "archive";
+
+function HeaderInfo({ label, text }: { label: string; text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Tooltip open={open} onOpenChange={setOpen}>
+      <TooltipTrigger asChild>
+        <span
+          tabIndex={0}
+          aria-label={`About ${label}`}
+          className="ml-1 inline-flex shrink-0 cursor-help items-center text-muted-foreground"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(true);
+          }}
+        >
+          <Info size={12} aria-hidden="true" />
+        </span>
+      </TooltipTrigger>
+      <TooltipPortal>
+        <TooltipContent side="top" align="start" collisionPadding={16} className="w-64 max-w-[calc(100vw-2rem)] whitespace-normal text-left text-xs">{text}</TooltipContent>
+      </TooltipPortal>
+    </Tooltip>
+  );
+}
 
 export default function Inbox() {
   const [mainTab, setMainTab] = useState<MainTab>("needs_reply");
@@ -684,6 +712,32 @@ export default function Inbox() {
     setSelectedIds(new Set());
   };
 
+  const handleUnarchive = async (email: Email) => {
+    const updates = { status: "needs_response", resolved_at: null } as any;
+    const { error } = await supabase.from("emails").update(updates).eq("id", email.id);
+    if (error) {
+      toast.error("Couldn't move back to Needs My Reply");
+      return;
+    }
+    if (email.thread_id) {
+      const { error: threadError } = await supabase
+        .from("emails")
+        .update(updates)
+        .eq("thread_id", email.thread_id)
+        .eq("status", "resolved")
+        .neq("id", email.id);
+      if (threadError) {
+        queryClient.invalidateQueries({ queryKey: ["emails"] });
+        toast.error("Couldn't move the whole thread back to Needs My Reply");
+        return;
+      }
+    }
+    queryClient.invalidateQueries({ queryKey: ["emails"] });
+    queryClient.invalidateQueries({ queryKey: ["inbox_counts"] });
+    queryClient.invalidateQueries({ queryKey: ["thread-messages", email.thread_id] });
+    toast.success("Moved back to Needs My Reply");
+  };
+
   const initiateArchive = (ids: string[]) => {
     const needsLabel = ids.some((id) => {
       const email = allEmails.find((e) => e.id === id);
@@ -1044,6 +1098,9 @@ export default function Inbox() {
               >
                 {bucket.dot !== null && <span aria-hidden="true" data-bucket={bucket.key} className="bucket-dot h-2 w-2 shrink-0" />}
                 <span>{bucket.label}</span>
+                {bucket.key === "FYI" && (
+                  <HeaderInfo label="FYI only" text="No reply needed — confirmations, receipts, cc's, notifications. Safe to skim or archive." />
+                )}
                 {(bucketCounts[bucket.key] > 0 || newByBucket[bucket.key] > 0) && (
                   <span className="ml-auto flex gap-1">
                     {bucketCounts[bucket.key] > 0 && <span className="tabular-nums">{bucketCounts[bucket.key]}</span>}
@@ -1066,6 +1123,7 @@ export default function Inbox() {
                   className={`min-h-[44px] shrink-0 justify-start rounded-full px-3 text-xs md:w-full ${selectedBucket === "FOLLOWUPS" ? "bg-foreground text-background hover:bg-foreground hover:text-background" : "hover:bg-muted/40 hover:text-foreground"}`}
                 >
                   <span>Follow-ups to approve</span>
+                  <HeaderInfo label="Follow-ups to approve" text="Quotes you've sent, automatically chased at 7 and 21 days so you don't have to remember." />
                   <span className="ml-auto tabular-nums">{dueFollowUps.length}</span>
                 </Button>
                 )}
@@ -1074,6 +1132,7 @@ export default function Inbox() {
                     onClick={() => setSelectedBucket("REMINDERS")}
                     className={`min-h-[44px] shrink-0 justify-start rounded-full px-3 text-xs md:w-full ${selectedBucket === "REMINDERS" ? "bg-foreground text-background hover:bg-foreground hover:text-background" : "hover:bg-muted/40 hover:text-foreground"}`}>
                     <span>Reminders</span>
+                    <HeaderInfo label="Reminders" text="Threads you snoozed with 'Remind me.' They stay hidden here until their date, then return to Needs My Reply." />
                     {datedReminders.length > 0 && <span className="ml-auto tabular-nums">{datedReminders.length}</span>}
                   </Button>
                 )}
@@ -1524,6 +1583,7 @@ export default function Inbox() {
         }}
         onNavigateToEmail={navigateToEmailById}
         onArchive={(email) => initiateArchive([email.id])}
+        onUnarchive={handleUnarchive}
         onDelete={handleDeleteFromDetail}
         onUpdateLabel={handleUpdateLabel}
         bucket={mainTab === "needs_reply" ? threadBucket : undefined}

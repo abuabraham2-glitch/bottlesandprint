@@ -10,3 +10,5 @@
 
 - [x] Return due reminder threads to Needs My Reply as "Follow up today" follow-ups, using the latest open message, opening with an empty reply, listed first and once.
 - [x] Verify follow-up return behavior (82 tests passed in local and UTC time zones; tsc clean; user confirmed in the live inbox).
+- [x] Add Move back to inbox for resolved threads and the three requested inbox header tooltips.
+- [x] Verify the un-archive updates and tooltip presentation without changing other inbox behavior (TypeScript/build clean; intercepted thread updates; desktop/mobile tooltips; no real writes).
