@@ -306,10 +306,7 @@ export default function Inbox() {
     }
     return result.sort((a, b) => a.date.localeCompare(b.date));
   }, [allEmails, threadEmailsMap, needsReplyKeys]);
-  const undatedWaiting = useMemo(() => waitingEmails.filter((email) =>
-    !getThreadReminder(email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email])
-  ), [waitingEmails, threadEmailsMap]);
-  const showReminders = datedReminders.length > 0 || undatedWaiting.length > 0;
+  const showReminders = datedReminders.length > 0;
 
   /* "Open in Inbox" from Search: jump to where the thread lives and open it. */
   useEffect(() => {
@@ -328,7 +325,7 @@ export default function Inbox() {
         toast.error("Couldn't find that email");
         return;
       }
-      const loc = locateThread(row, needsReplyEmails, [...datedReminders.map((r) => r.email), ...undatedWaiting]);
+      const loc = locateThread(row, needsReplyEmails, datedReminders.map((r) => r.email));
       if (loc.kind === "trash") {
         routerNavigate("/trash");
         return;
@@ -344,7 +341,7 @@ export default function Inbox() {
     return () => {
       cancelled = true;
     };
-  }, [pendingOpenId, isLoading, allEmails, needsReplyEmails, datedReminders, undatedWaiting]);
+  }, [pendingOpenId, isLoading, allEmails, needsReplyEmails, datedReminders]);
 
   const archivedEmails = useMemo(() => {
     let list = archivedRaw;
@@ -1212,7 +1209,6 @@ export default function Inbox() {
         <div className="space-y-6 font-sans">
           {[
             { title: "Reminders", rows: datedReminders },
-            { title: "No date yet", rows: undatedWaiting.map((email) => ({ email, date: null as string | null })) },
           ].filter((group) => group.rows.length > 0).map((group) => (
             <section key={group.title} aria-label={group.title}>
               <h2 className="mb-2 text-sm font-semibold">{group.title}</h2>
