@@ -27,8 +27,13 @@ describe("wait formatting", () => {
 
 describe("automatic flags", () => {
   it("always flags quotes", () => expect(autoFlag("QUOTE_NEEDED", 0)).toBe("solid"));
-  it("keeps general inquiries hollow below 24 hours", () => expect(autoFlag("GENERAL", 23.9)).toBe("hollow"));
-  it("flags general inquiries at 24 hours", () => expect(autoFlag("GENERAL", 24)).toBe("solid"));
+  it("quotes stay flagged regardless of wait time", () => expect(autoFlag("QUOTE_NEEDED", 500)).toBe("solid"));
+  it("never auto-flags general inquiries, no matter how long they wait", () => {
+    expect(autoFlag("GENERAL", 0)).toBe("none");
+    expect(autoFlag("GENERAL", 23.9)).toBe("none");
+    expect(autoFlag("GENERAL", 24)).toBe("none");
+    expect(autoFlag("GENERAL", 1000)).toBe("none");
+  });
   it.each(["ARTWORK", "ORDER", "BILLS", "FYI"] as const)("does not automatically flag %s", (bucket) => {
     expect(autoFlag(bucket, 100)).toBe("none");
   });
