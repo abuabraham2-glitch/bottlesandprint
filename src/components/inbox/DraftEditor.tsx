@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Send, Archive, Trash2, Paperclip, ExternalLink, RotateCw } from "lucide-react";
 import { toast } from "sonner";
-import { RemindMeMenu } from "./RemindMeMenu";
 import { setThreadReminder } from "@/lib/reminders";
+import { promptRemindAfterSend } from "./RemindAfterSend";
 import { AttachmentPicker, AttachedFile } from "@/components/AttachmentPicker";
 import { FormattingToolbar } from "@/components/FormattingToolbar";
 import { TemplateShortcuts } from "@/components/TemplateShortcuts";
@@ -34,7 +34,6 @@ interface DraftEditorProps {
 export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorProps) {
   const editRef = useRef<HTMLDivElement>(null);
   const [attachments, setAttachments] = useState<AttachedFile[]>([]);
-  const [pendingRemindOn, setPendingRemindOn] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [toValue, setToValue] = useState("");
@@ -53,7 +52,6 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
     setCcValue(replyAllCc || email.cc_recipients || "");
     setSubjectValue(`Re: ${email.subject || ""}`);
     setAttachments([]);
-    setPendingRemindOn(null);
   }, [email?.id]);
 
   const threadId = email?.thread_id ?? null;
@@ -131,10 +129,6 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
         created_at: sentAt,
       } as any).select("id,thread_id").single();
       if (!insertError && sentRow) {
-        // A standalone reply is a new row; clear/set both standalone messages.
-        const reminderSaved = await setThreadReminder(email, pendingRemindOn);
-        const replyReminderSaved = email.thread_id ? true : await setThreadReminder(sentRow, pendingRemindOn);
-        if (!reminderSaved || !replyReminderSaved) toast.error("Email sent, but the reminder wasn't saved.");
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["thread-messages", email.thread_id] }),
           queryClient.invalidateQueries({ queryKey: ["inbox_counts"] }),
@@ -176,6 +170,7 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
       await queryClient.invalidateQueries({ queryKey: ["emails"] });
       toast.success(markAsQuoted ? "Email sent & marked as quoted" : "Email sent");
       onClose();
+      if (!markAsQuoted) promptRemindAfterSend(email, sentRow ?? null);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to send");
     }
@@ -425,7 +420,6 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
             >
               <Send size={12} /> Send
             </Button>
-            <RemindMeMenu value={pendingRemindOn} onChange={setPendingRemindOn} showSelectedDate disabled={sending} />
             <Button
               size="sm"
               variant="outline"
