@@ -48,7 +48,7 @@ export function promptRemindAfterSend(
 
   toast.custom(
     (id) => <RemindToast toastId={id} onApply={applyReminder} />,
-    { duration: 6000 },
+    { duration: 6000, position: "top-center", style: { width: "460px", maxWidth: "92vw" } },
   );
 }
 
@@ -63,13 +63,13 @@ function RemindToast({ toastId, onApply }: { toastId: string | number; onApply: 
   };
 
   return (
-    <div className="relative flex items-center gap-2 overflow-hidden rounded-xl bg-[#2b2824] px-3 py-3 text-[#fdfbf6] shadow-lg">
+    <div className="relative flex w-full flex-nowrap items-center gap-3 overflow-hidden rounded-xl bg-[#2b2824] px-4 py-3 text-[#fdfbf6] shadow-lg">
       <span className="whitespace-nowrap text-sm font-semibold">Remind you to follow up?</span>
-      <div className="ml-1 flex items-center gap-1.5">
+      <div className="ml-auto flex flex-nowrap items-center gap-1.5">
         <button
           type="button"
           onClick={() => pick(quick.date)}
-          className="rounded-lg bg-[#45413a] px-3 py-2 text-[13px] font-bold hover:bg-[#565149]"
+          className="whitespace-nowrap rounded-lg bg-[#45413a] px-3 py-2 text-[13px] font-bold hover:bg-[#565149]"
         >
           1 week
         </button>
@@ -77,13 +77,13 @@ function RemindToast({ toastId, onApply }: { toastId: string | number; onApply: 
           open={calOpen}
           onOpenChange={(open) => {
             setCalOpen(open);
-            if (open) toast.custom((id) => <RemindToast toastId={id} onApply={onApply} />, { id: toastId, duration: Infinity });
+            if (open) toast.custom((id) => <RemindToast toastId={id} onApply={onApply} />, { id: toastId, duration: Infinity, position: "top-center", style: { width: "460px", maxWidth: "92vw" } });
           }}
         >
           <PopoverTrigger asChild>
             <button
               type="button"
-              className="rounded-lg bg-[#45413a] px-3 py-2 text-[13px] font-bold hover:bg-[#565149]"
+              className="whitespace-nowrap rounded-lg bg-[#45413a] px-3 py-2 text-[13px] font-bold hover:bg-[#565149]"
             >
               Pick a date
             </button>
@@ -102,7 +102,7 @@ function RemindToast({ toastId, onApply }: { toastId: string | number; onApply: 
         <button
           type="button"
           onClick={() => toast.dismiss(toastId)}
-          className="rounded-lg px-3 py-2 text-[13px] font-bold text-[#c9c3b8] hover:text-[#fdfbf6]"
+          className="whitespace-nowrap rounded-lg px-3 py-2 text-[13px] font-bold text-[#c9c3b8] hover:text-[#fdfbf6]"
         >
           No thanks
         </button>
