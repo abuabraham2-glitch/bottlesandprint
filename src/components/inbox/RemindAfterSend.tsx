@@ -48,7 +48,7 @@ export function promptRemindAfterSend(
 
   toast.custom(
     (id) => <RemindToast toastId={id} onApply={applyReminder} />,
-    { duration: 6000, position: "top-center", style: { width: "460px", maxWidth: "92vw" } },
+    { duration: 6000, position: "top-center", style: { width: "460px", maxWidth: "92vw", marginTop: "40vh" } },
   );
 }
 
@@ -77,7 +77,7 @@ function RemindToast({ toastId, onApply }: { toastId: string | number; onApply: 
           open={calOpen}
           onOpenChange={(open) => {
             setCalOpen(open);
-            if (open) toast.custom((id) => <RemindToast toastId={id} onApply={onApply} />, { id: toastId, duration: Infinity, position: "top-center", style: { width: "460px", maxWidth: "92vw" } });
+            if (open) toast.custom((id) => <RemindToast toastId={id} onApply={onApply} />, { id: toastId, duration: Infinity, position: "top-center", style: { width: "460px", maxWidth: "92vw", marginTop: "40vh" } });
           }}
         >
           <PopoverTrigger asChild>
