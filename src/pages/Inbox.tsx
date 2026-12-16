@@ -1013,7 +1013,6 @@ export default function Inbox() {
 
   const TABS: { key: MainTab; label: string }[] = [
     { key: "needs_reply", label: "NEEDS MY REPLY" },
-    { key: "waiting", label: "WAITING ON THEM" },
     { key: "spam", label: "SPAM" },
     { key: "archive", label: "ARCHIVE" },
   ];
@@ -1598,25 +1597,6 @@ export default function Inbox() {
           setCrossThreadBack({ id: current.id, subject: current.subject || "(no subject)" })
         }
         onClearCrossThreadBack={() => setCrossThreadBack(null)}
-        onMoveToWaiting={async (email) => {
-          // Archive older same-thread emails that are also in Waiting
-          if (email.thread_id) {
-            await supabase
-              .from("emails")
-              .update({ status: "resolved" } as any)
-              .eq("thread_id", email.thread_id)
-              .eq("status", "waiting")
-              .neq("id", email.id);
-          }
-          await supabase
-            .from("emails")
-            .update({ status: "waiting" } as any)
-            .eq("id", email.id);
-          queryClient.invalidateQueries({ queryKey: ["emails"] });
-          queryClient.invalidateQueries({ queryKey: ["all-emails"] });
-          setThreadEmail(null);
-          toast.success("Moved to Waiting on Them");
-        }}
       />
 
       {/* Draft Editor */}
