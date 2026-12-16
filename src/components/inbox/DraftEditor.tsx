@@ -170,7 +170,7 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
       await queryClient.invalidateQueries({ queryKey: ["emails"] });
       toast.success(markAsQuoted ? "Email sent & marked as quoted" : "Email sent");
       onClose();
-      if (!markAsQuoted) promptRemindAfterSend(email, sentRow ?? null);
+      if (!markAsQuoted) promptRemindAfterSend(email, sentRow ?? null, queryClient);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to send");
     }

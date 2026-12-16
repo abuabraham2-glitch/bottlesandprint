@@ -5,6 +5,7 @@ import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { reminderOptions, setThreadReminder } from "@/lib/reminders";
 import type { Email } from "@/lib/emailData";
+import type { QueryClient } from "@tanstack/react-query";
 
 /**
  * After a non-quote send, offer a one-tap "remind me" toast:
@@ -27,9 +28,18 @@ export async function applyRemindAfterSend(
   return okMain && okReply;
 }
 
-export function promptRemindAfterSend(email: Email, sentRow: Pick<Email, "id" | "thread_id"> | null) {
+export function promptRemindAfterSend(
+  email: Email,
+  sentRow: Pick<Email, "id" | "thread_id"> | null,
+  queryClient: QueryClient,
+) {
   const applyReminder = async (remindOn: string) => {
     if (await applyRemindAfterSend(email, sentRow, remindOn)) {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["emails"] }),
+        queryClient.invalidateQueries({ queryKey: ["inbox_counts"] }),
+        queryClient.invalidateQueries({ queryKey: ["thread-messages", email.thread_id] }),
+      ]);
       toast.success(`Reminder set — ${format(parseISO(remindOn), "MMM d")}`);
     } else {
       toast.error("Couldn't set the reminder — you can snooze it from Archive.");
