@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { format, parseISO, startOfDay } from "date-fns";
 import { Calendar } from "@/components/ui/calendar";
@@ -48,7 +49,7 @@ export function promptRemindAfterSend(
 
   toast.custom(
     (id) => <RemindToast toastId={id} onApply={applyReminder} />,
-    { duration: 6000, position: "top-center", style: { width: "460px", maxWidth: "92vw", marginTop: "40vh" } },
+    { duration: 6000 },
   );
 }
 
@@ -62,8 +63,12 @@ function RemindToast({ toastId, onApply }: { toastId: string | number; onApply: 
     toast.dismiss(toastId);
   };
 
-  return (
-    <div className="relative flex w-full flex-nowrap items-center gap-3 overflow-hidden rounded-xl bg-[#2b2824] px-4 py-3 text-[#fdfbf6] shadow-lg">
+  // Rendered on the page itself: inside the toast, "fixed" is measured from the toast, not the screen.
+  return createPortal(
+    <div
+      className="fixed left-1/2 top-1/2 z-[9999] flex w-[460px] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 flex-nowrap items-center gap-3 overflow-hidden rounded-xl bg-[#2b2824] px-4 py-3 text-[#fdfbf6] shadow-2xl"
+      role="dialog"
+    >
       <span className="whitespace-nowrap text-sm font-semibold">Remind you to follow up?</span>
       <div className="ml-auto flex flex-nowrap items-center gap-1.5">
         <button
@@ -77,7 +82,7 @@ function RemindToast({ toastId, onApply }: { toastId: string | number; onApply: 
           open={calOpen}
           onOpenChange={(open) => {
             setCalOpen(open);
-            if (open) toast.custom((id) => <RemindToast toastId={id} onApply={onApply} />, { id: toastId, duration: Infinity, position: "top-center", style: { width: "460px", maxWidth: "92vw", marginTop: "40vh" } });
+            if (open) toast.custom((id) => <RemindToast toastId={id} onApply={onApply} />, { id: toastId, duration: Infinity });
           }}
         >
           <PopoverTrigger asChild>
@@ -107,6 +112,7 @@ function RemindToast({ toastId, onApply }: { toastId: string | number; onApply: 
           No thanks
         </button>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
