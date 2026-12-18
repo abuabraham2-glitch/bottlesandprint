@@ -93,6 +93,8 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
   const executeSend = async (markAsQuoted: boolean) => {
     const { html: draftContent, text: draftText } = getEditorContent();
     if (!toValue || !draftText) return;
+    const isManualOrigin = !email.gmail_id || email.gmail_id.startsWith("manual-");
+    const quoteOnSentRow = markAsQuoted && isManualOrigin;
     setSending(true);
     try {
       const payload = {
@@ -117,7 +119,7 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
         thread_id: email.thread_id,
         gmail_id: sentGmailId,
         from_name: "Abu Mathew Abraham",
-        from_email: "abu@bottlesandprint.com",
+        from_email: quoteOnSentRow ? toValue : "abu@bottlesandprint.com",
         to_recipients: toValue,
         subject: subjectValue,
         body: stripN8nFooter(draftContent),
@@ -127,6 +129,7 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
         status: "approved_sent",
         approved_sent_at: sentAt,
         created_at: sentAt,
+        ...(quoteOnSentRow ? { quoted_at: sentAt } : {}),
       } as any).select("id,thread_id").single();
       if (!insertError && sentRow) {
         await Promise.all([
@@ -141,7 +144,7 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
         .eq("id", email.id);
       queryClient.invalidateQueries({ queryKey: ["emails"] });
       setAttachments([]);
-      if (markAsQuoted) {
+      if (markAsQuoted && !quoteOnSentRow) {
         await supabase
           .from("emails")
           .update({ quoted_at: new Date().toISOString() } as any)
