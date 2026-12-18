@@ -114,8 +114,7 @@ export default function Inbox() {
   const [searchQuery, setSearchQuery] = useState("");
   const [archiveFilterQuoted, setArchiveFilterQuoted] = useState(false);
   const [archiveFilterAttachments, setArchiveFilterAttachments] = useState(false);
-  const [archiveFilterReceipt, setArchiveFilterReceipt] = useState(false);
-  const [archiveFilterOther, setArchiveFilterOther] = useState(false);
+  const [archiveFilterLabel, setArchiveFilterLabel] = useState<string | null>(null);
   const [archiveSearchQuery, setArchiveSearchQuery] = useState("");
   const [archiveSearchDebounced, setArchiveSearchDebounced] = useState("");
   const [threadEmail, setThreadEmail] = useState<Email | null>(null);
@@ -146,6 +145,15 @@ export default function Inbox() {
   // Archive label prompt state
   const [archiveLabelOpen, setArchiveLabelOpen] = useState(false);
   const [archiveLabelTargetIds, setArchiveLabelTargetIds] = useState<string[]>([]);
+  const [archiveLabelStep, setArchiveLabelStep] = useState<"askYesNo" | "pickLabel">("askYesNo");
+
+  const ARCHIVE_LABELS: { value: string; label: string }[] = [
+    { value: "artwork", label: "Artwork" },
+    { value: "shipping", label: "Shipping" },
+    { value: "biz", label: "Biz" },
+    { value: "receipt", label: "Receipt" },
+    { value: "vendor", label: "Vendor" },
+  ];
   const composeBodyRef = useRef<HTMLDivElement>(null);
   const composeCcRef = useRef<HTMLInputElement>(null);
   const composeBccRef = useRef<HTMLInputElement>(null);
@@ -353,8 +361,7 @@ export default function Inbox() {
         return atts.length > 0;
       });
     }
-    if (archiveFilterReceipt) list = list.filter((e) => e.label === "receipt");
-    if (archiveFilterOther) list = list.filter((e) => e.label === "other");
+    if (archiveFilterLabel) list = list.filter((e) => e.label === archiveFilterLabel);
 
     if (archiveSearchDebounced.trim()) {
       const q = archiveSearchDebounced.toLowerCase();
@@ -387,8 +394,7 @@ export default function Inbox() {
     archivedRaw,
     archiveFilterQuoted,
     archiveFilterAttachments,
-    archiveFilterReceipt,
-    archiveFilterOther,
+    archiveFilterLabel,
     archiveSearchDebounced,
   ]);
 
@@ -736,16 +742,9 @@ export default function Inbox() {
   };
 
   const initiateArchive = (ids: string[]) => {
-    const needsLabel = ids.some((id) => {
-      const email = allEmails.find((e) => e.id === id);
-      return !email?.label;
-    });
-    if (needsLabel) {
-      setArchiveLabelTargetIds(ids);
-      setArchiveLabelOpen(true);
-    } else {
-      archiveWithLabel(ids, null);
-    }
+    setArchiveLabelTargetIds(ids);
+    setArchiveLabelStep("askYesNo");
+    setArchiveLabelOpen(true);
   };
 
   const bulkArchive = () => initiateArchive(Array.from(selectedIds));
@@ -1173,8 +1172,11 @@ export default function Inbox() {
                 active: archiveFilterAttachments,
                 toggle: () => setArchiveFilterAttachments((v) => !v),
               },
-              { label: "Receipt", active: archiveFilterReceipt, toggle: () => setArchiveFilterReceipt((v) => !v) },
-              { label: "Other", active: archiveFilterOther, toggle: () => setArchiveFilterOther((v) => !v) },
+              ...ARCHIVE_LABELS.map((l) => ({
+                label: l.label,
+                active: archiveFilterLabel === l.value,
+                toggle: () => setArchiveFilterLabel((v) => (v === l.value ? null : l.value)),
+              })),
             ].map((pill) => (
               <button
                 key={pill.label}
@@ -1532,36 +1534,58 @@ export default function Inbox() {
           if (!open) {
             setArchiveLabelOpen(false);
             setArchiveLabelTargetIds([]);
+            setArchiveLabelStep("askYesNo");
           }
         }}
       >
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle className="font-serif">Label before archiving?</DialogTitle>
+            <DialogTitle className="font-serif">
+              {archiveLabelStep === "askYesNo" ? "Label this before archiving?" : "Pick a label"}
+            </DialogTitle>
           </DialogHeader>
-          <div className="flex items-center gap-3 justify-center py-4">
-            <Button
-              variant="outline"
-              className="rounded-xl"
-              onClick={() => archiveWithLabel(archiveLabelTargetIds, "receipt")}
-            >
-              Receipt
-            </Button>
-            <Button
-              variant="outline"
-              className="rounded-xl"
-              onClick={() => archiveWithLabel(archiveLabelTargetIds, "other")}
-            >
-              Other
-            </Button>
-            <Button
-              variant="ghost"
-              className="rounded-xl"
-              onClick={() => archiveWithLabel(archiveLabelTargetIds, null)}
-            >
-              Skip
-            </Button>
-          </div>
+          {archiveLabelStep === "askYesNo" ? (
+            <div className="flex items-center gap-3 justify-center py-4">
+              <Button
+                variant="outline"
+                className="rounded-xl"
+                onClick={() => setArchiveLabelStep("pickLabel")}
+              >
+                Yes
+              </Button>
+              <Button
+                variant="ghost"
+                className="rounded-xl"
+                onClick={() => archiveWithLabel(archiveLabelTargetIds, null)}
+              >
+                No
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 justify-center py-4">
+              {ARCHIVE_LABELS.map((l) => (
+                <Button
+                  key={l.value}
+                  variant="outline"
+                  className="rounded-xl"
+                  onClick={() => archiveWithLabel(archiveLabelTargetIds, l.value)}
+                >
+                  {l.label}
+                </Button>
+              ))}
+              <Button
+                variant="ghost"
+                className="rounded-xl"
+                onClick={() => {
+                  setArchiveLabelOpen(false);
+                  setArchiveLabelTargetIds([]);
+                  setArchiveLabelStep("askYesNo");
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 

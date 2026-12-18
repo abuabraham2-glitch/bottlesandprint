@@ -203,8 +203,11 @@ export function ThreadView({
   };
 
   const labelOptions = [
+    { value: "artwork", label: "Artwork" },
+    { value: "shipping", label: "Shipping" },
+    { value: "biz", label: "Biz" },
     { value: "receipt", label: "Receipt" },
-    { value: "other", label: "Other" },
+    { value: "vendor", label: "Vendor" },
     { value: null, label: "Clear" },
   ];
 
