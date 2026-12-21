@@ -315,17 +315,19 @@ export function formatQuoteText(r: QuoteResult): string {
   b += `Film = ${r.totalScreens} @ $${CLIENT_RATES.filmPerScreen} = $${r.filmTotal.toLocaleString()} (one-time charge. No charge on repeat orders if art stays the same)\n`;
   b += `Screen = ${r.totalScreens} @ $${CLIENT_RATES.screenPerScreen} = $${r.screenTotal.toLocaleString()} (one-time charge. No charge on repeat orders if art stays the same)\n\n`;
 
-  for (const line of r.setupLines) {
-    b += `${line.label} = $${line.amount.toLocaleString()}\n`;
+  if (r.tier !== "flat") {
+    for (const line of r.setupLines) {
+      b += `${line.label} = $${line.amount.toLocaleString()}\n`;
+    }
+    b += `\n`;
   }
-  b += `\n`;
 
   if (r.tier === "custom" || r.tier === "empty") {
     b += `Print price = TBD (custom pricing — will follow up with detailed quote)\n\n`;
     b += `Total for 1st order = TBD\n`;
     b += `Total for repeat order = TBD`;
   } else if (r.tier === "flat") {
-    b += `Minimum Charge for Print under 110 units = ${money(r.flatCharge as number)}\n\n`;
+    b += `Minimum Print Charge = ${money(r.flatCharge as number)}\n\n`;
     b += `Total for 1st order = ${money(r.firstOrderTotal as number)}\n`;
     b += `Total for repeat order = ${money(r.repeatOrderTotal as number)}`;
   } else {
