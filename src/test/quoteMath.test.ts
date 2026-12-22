@@ -57,6 +57,8 @@ describe("quoteMath — uses the shared engine and adds vendor numbers", () => {
     const r = calculateQuote({ qty: 2000, colors: 2, skus: 4, sharedScreens: 1 });
     expect([r.totalScreens, r.firstOrderTotal, r.repeatOrderTotal]).toEqual([5, 2655, 1530]);
     expect([r.vendorFilmCost, r.vendorScreenCost]).toEqual([5 * 43, 5 * 82]);
+    // 2,000 x $0.135 + $175 setup + 4 screen changes x $42
+    expect(r.vendorPrintCost).toBe(613);
   });
 
   it("keeps single-SKU margins as they were", () => {

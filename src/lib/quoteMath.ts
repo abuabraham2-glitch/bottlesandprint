@@ -67,11 +67,16 @@ function tierLabelFor(tier: PricingTier, qty: number, colors: number): string {
 }
 
 /** What the vendor charges to print, or null when there is no rate on file. */
-function vendorPrintCostFor(qty: number, colors: number): number | null {
+function vendorPrintCostFor(qty: number, colors: number, totalScreens: number): number | null {
   if (colors > 3) return null;
   if (qty <= 110) return VENDOR_RATES.flatUpTo110[colors - 1];
   if (qty < 2000) return VENDOR_RATES.minPrintUnder2k[colors - 1];
-  return qty * VENDOR_RATES.perUnitFrom2k + VENDOR_RATES.setupFrom2k + VENDOR_RATES.screenChangeFrom2k * (colors - 1);
+  // The vendor charges a screen change for every screen after the first, color or SKU (Abu, 2026-12-21).
+  return (
+    qty * VENDOR_RATES.perUnitFrom2k +
+    VENDOR_RATES.setupFrom2k +
+    VENDOR_RATES.screenChangeFrom2k * (totalScreens - 1)
+  );
 }
 
 export function calculateQuote(input: QuoteInput, priceOverride?: number | null): QuoteResult {
@@ -87,7 +92,7 @@ export function calculateQuote(input: QuoteInput, priceOverride?: number | null)
   const firstOrderTotal = empty ? null : priced.firstOrderTotal;
   const repeatOrderTotal = empty ? null : priced.repeatOrderTotal;
 
-  const vendorPrintCost = empty ? null : vendorPrintCostFor(qty, colors);
+  const vendorPrintCost = empty ? null : vendorPrintCostFor(qty, colors, priced.totalScreens);
   const vendorNote =
     !empty && vendorPrintCost === null
       ? `No vendor rate on file for ${colors} colors${colors > 3 ? "" : " at 110 units or less"}.`
