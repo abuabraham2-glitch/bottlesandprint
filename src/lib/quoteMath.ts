@@ -20,7 +20,8 @@ export { money } from "../../supabase/functions/_shared/pricingEngine";
 export const VENDOR_RATES = {
   perUnitFrom2k: 0.135,
   setupFrom2k: 175,
-  screenChangeFrom2k: 42,
+  /** per screen change; under 2,000 units it applies to SKU changes only */
+  screenChange: 42,
   /** index 0 = 1 color, 1 = 2 colors, 2 = 3 colors. Applies 111–1,999 units. */
   minPrintUnder2k: [500, 600, 700],
   /** null = no vendor rate on file yet */
@@ -69,13 +70,16 @@ function tierLabelFor(tier: PricingTier, qty: number, colors: number): string {
 /** What the vendor charges to print, or null when there is no rate on file. */
 function vendorPrintCostFor(qty: number, colors: number, totalScreens: number): number | null {
   if (colors > 3) return null;
-  if (qty <= 110) return VENDOR_RATES.flatUpTo110[colors - 1];
-  if (qty < 2000) return VENDOR_RATES.minPrintUnder2k[colors - 1];
   // The vendor charges a screen change for every screen after the first, color or SKU (Abu, 2026-12-21).
+  // Under 2,000 units the minimum already covers the color changes, so only the SKU changes are added.
+  if (qty < 2000) {
+    const minimum = (qty <= 110 ? VENDOR_RATES.flatUpTo110 : VENDOR_RATES.minPrintUnder2k)[colors - 1];
+    return minimum === null ? null : minimum + VENDOR_RATES.screenChange * (totalScreens - colors);
+  }
   return (
     qty * VENDOR_RATES.perUnitFrom2k +
     VENDOR_RATES.setupFrom2k +
-    VENDOR_RATES.screenChangeFrom2k * (totalScreens - 1)
+    VENDOR_RATES.screenChange * (totalScreens - 1)
   );
 }
 

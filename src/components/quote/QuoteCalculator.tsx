@@ -205,9 +205,6 @@ export default function QuoteCalculator() {
           <div className="space-y-1.5">
             {marginRow("Repeat order margin", result.repeatProfit, result.repeatMargin)}
             {marginRow("First order margin", result.firstProfit, result.firstMargin)}
-            {result.skus > 1 && result.qty < 2000 && (
-              <p className="text-xs text-muted-foreground">Does not include the vendor charge for SKU changes.</p>
-            )}
           </div>
         )}
       </div>

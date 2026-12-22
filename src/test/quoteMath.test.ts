@@ -61,6 +61,15 @@ describe("quoteMath — uses the shared engine and adds vendor numbers", () => {
     expect(r.vendorPrintCost).toBe(613);
   });
 
+  it("under 2,000 units adds the vendor charge for SKU changes only", () => {
+    const cost = (qty: number, colors: number, skus: number, sharedScreens = 0) =>
+      calculateQuote({ qty, colors, skus, sharedScreens }).vendorPrintCost;
+    expect(cost(500, 1, 4)).toBe(626); // $500 + 3 x $42
+    expect(cost(500, 2, 4, 1)).toBe(726); // $600 + 3 x $42
+    expect(cost(100, 1, 2)).toBe(267); // $225 + 1 x $42
+    expect([cost(100, 1, 1), cost(500, 3, 1)]).toEqual([225, 700]); // single SKU unchanged
+  });
+
   it("keeps single-SKU margins as they were", () => {
     const r = calculateQuote({ qty: 5000, colors: 2, skus: 1, sharedScreens: 0 });
     expect([r.repeatOrderTotal, r.vendorPrintCost]).toEqual([2350, 892]);
