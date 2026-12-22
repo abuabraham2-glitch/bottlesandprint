@@ -2,14 +2,8 @@ import { useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from "@/components/ui/select";
 import { Copy, Check, RotateCcw } from "lucide-react";
-import { calculateQuote, formatQuoteText } from "@/lib/quoteMath";
-
-const money = (n: number) =>
-  "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+import { calculateQuote, formatQuoteText, money } from "@/lib/quoteMath";
 
 const digitsOnly = (v: string) => v.replace(/[^0-9]/g, "");
 const decimalOnly = (v: string) => v.replace(/[^0-9.]/g, "");
@@ -22,7 +16,7 @@ export default function QuoteCalculator() {
   const [qty, setQty] = useState("5000");
   const [colors, setColors] = useState("2");
   const [skus, setSkus] = useState("1");
-  const [shared, setShared] = useState("no");
+  const [shared, setShared] = useState("0");
   const [priceOverride, setPriceOverride] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -33,7 +27,7 @@ export default function QuoteCalculator() {
           qty: parseInt(qty, 10) || 0,
           colors: parseInt(colors, 10) || 1,
           skus: parseInt(skus, 10) || 1,
-          sharedFirstColor: shared === "yes",
+          sharedScreens: parseInt(shared, 10) || 0,
         },
         priceOverride === null ? null : parseFloat(priceOverride)
       ),
@@ -108,13 +102,13 @@ export default function QuoteCalculator() {
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="calc-colors" className="text-xs text-muted-foreground">Colors (1 to 3)</Label>
+          <Label htmlFor="calc-colors" className="text-xs text-muted-foreground">Colors (front + back)</Label>
           <Input
             id="calc-colors"
             inputMode="numeric"
             value={colors}
             onChange={(e) => setInput(setColors)(e.target.value)}
-            onBlur={() => clampOnBlur(colors, setColors, 1, 3)}
+            onBlur={() => clampOnBlur(colors, setColors, 1, 12)}
             className={NUM_INPUT}
           />
         </div>
@@ -132,34 +126,42 @@ export default function QuoteCalculator() {
         </div>
 
         <div className="space-y-1.5">
-          <Label className="text-xs text-muted-foreground">Shared 1st color</Label>
-          <Select value={shared} onValueChange={(v) => { setShared(v); setPriceOverride(null); }}>
-            <SelectTrigger className="rounded-[9px] border-[1.5px] border-border-mid h-10">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="no">No</SelectItem>
-              <SelectItem value="yes">Yes</SelectItem>
-            </SelectContent>
-          </Select>
+          <Label htmlFor="calc-shared" className="text-xs text-muted-foreground">Shared screens</Label>
+          <Input
+            id="calc-shared"
+            inputMode="numeric"
+            value={result.skus > 1 ? shared : "0"}
+            disabled={result.skus <= 1}
+            onChange={(e) => setInput(setShared)(e.target.value)}
+            onBlur={() => clampOnBlur(shared, setShared, 0, result.colors)}
+            className={NUM_INPUT}
+          />
         </div>
       </div>
 
-      <p className="text-xs font-medium text-muted-foreground">{result.tierLabel}</p>
+      <div className="space-y-1">
+        <p className="text-xs font-medium text-muted-foreground">{result.tierLabel}</p>
+        {result.skus > 1 && (
+          <p className="text-xs text-muted-foreground">
+            {result.totalScreens} screens total: {result.sharedScreens} shared by all {result.skus} SKUs,{" "}
+            {result.totalScreens - result.sharedScreens} different
+          </p>
+        )}
+      </div>
 
       {/* Totals */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="rounded-xl bg-warning/10 p-4">
           <p className="text-xs text-warning">First order</p>
           <p className="text-2xl font-bold text-warning mt-1">
-            {result.firstOrderTotal === null ? "Custom" : money(result.firstOrderTotal)}
+            {result.firstOrderTotal === null ? "TBD" : money(result.firstOrderTotal)}
           </p>
           <p className="text-xs text-warning/80 mt-1">includes film and screens</p>
         </div>
         <div className="rounded-xl bg-success/10 p-4">
           <p className="text-xs text-success">Repeat order</p>
           <p className="text-2xl font-bold text-success mt-1">
-            {result.repeatOrderTotal === null ? "Custom" : money(result.repeatOrderTotal)}
+            {result.repeatOrderTotal === null ? "TBD" : money(result.repeatOrderTotal)}
           </p>
           <p className="text-xs text-success/80 mt-1">setup and print only</p>
         </div>
@@ -174,7 +176,7 @@ export default function QuoteCalculator() {
               id="calc-price"
               inputMode="decimal"
               value={priceField}
-              disabled={result.bookPricePerUnit === null}
+              disabled={result.tier === "empty" || result.isMinimum}
               onChange={(e) => setPriceOverride(decimalOnly(e.target.value))}
               className={`${NUM_INPUT} w-24`}
             />
@@ -198,11 +200,14 @@ export default function QuoteCalculator() {
         {result.vendorNote ? (
           <p className="text-sm text-destructive">{result.vendorNote}</p>
         ) : result.repeatProfit === null ? (
-          <p className="text-sm text-muted-foreground">Custom quote — price by hand.</p>
+          <p className="text-sm text-muted-foreground">Enter a price per unit to see totals and margin.</p>
         ) : (
           <div className="space-y-1.5">
             {marginRow("Repeat order margin", result.repeatProfit, result.repeatMargin)}
             {marginRow("First order margin", result.firstProfit, result.firstMargin)}
+            {result.skus > 1 && (
+              <p className="text-xs text-muted-foreground">Does not include any vendor charge for SKU changes.</p>
+            )}
           </div>
         )}
       </div>
@@ -213,7 +218,7 @@ export default function QuoteCalculator() {
         <pre className="whitespace-pre-wrap text-sm text-foreground rounded-xl border-[1.5px] border-border-mid bg-muted/40 p-4 font-sans">
           {formatQuoteText(result)}
         </pre>
-        <Button type="button" variant="outline" onClick={handleCopy} className="rounded-[9px]">
+        <Button type="button" variant="outline" disabled={result.tier === "empty"} onClick={handleCopy} className="rounded-[9px]">
           {copied ? <Check size={14} className="mr-1.5" /> : <Copy size={14} className="mr-1.5" />}
           {copied ? "Copied" : "Copy quote text"}
         </Button>

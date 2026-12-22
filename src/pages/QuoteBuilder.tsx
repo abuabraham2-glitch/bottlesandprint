@@ -110,7 +110,7 @@ export default function QuoteBuilder() {
       <div className="max-w-[720px] mx-auto px-4 py-8 md:py-12 space-y-8">
         {/* Header */}
         <div>
-          <h1 className="text-2xl font-bold text-foreground">Quote Builder</h1>
+          <h1 className="text-2xl font-bold text-foreground">Quote Builder/Calculator</h1>
           <p className="text-sm text-muted-foreground mt-1">
             {mode === "generate"
               ? "Paste notes, type details, or drop a file to generate a quote."
