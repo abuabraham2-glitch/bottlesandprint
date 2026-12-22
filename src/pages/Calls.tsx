@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCalls, useUpdateCall, Call } from "@/lib/emailData";
 import { Button } from "@/components/ui/button";
@@ -10,14 +10,13 @@ import { useNavigate } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { supabase } from "@/integrations/supabase/client";
-import { AttachmentPicker, AttachedFile } from "@/components/AttachmentPicker";
+import { buildCallDraftPayload, canDraftFromCall } from "@/lib/callDraft";
 import { CallCrossMatchBanner } from "@/components/CrossMatchBanner";
 import { OutboundCallModal } from "@/components/OutboundCallModal";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { RelatedEmails } from "@/components/calls/RelatedEmails";
 import { OutboundCallDrawer } from "@/components/calls/OutboundCallDrawer";
-import { TemplateShortcuts } from "@/components/TemplateShortcuts";
 
 type MainTab = "inbound" | "outbound" | "resolved";
 
@@ -48,27 +47,29 @@ function hasQuoteDetails(qd: any): boolean {
   return false;
 }
 
+async function findOpenDraft(callId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("emails")
+    .select("id")
+    .eq("call_id", callId)
+    .in("status", ["needs_response", "pending"])
+    .order("created_at", { ascending: false })
+    .limit(1);
+  if (error) throw error;
+  return data?.[0]?.id ?? null;
+}
+
 export default function Calls() {
   const [mainTab, setMainTab] = useState<MainTab>("inbound");
   const [search, setSearch] = useState("");
   const [selectedCall, setSelectedCall] = useState<Call | null>(null);
-  const [generatingQuote, setGeneratingQuote] = useState(false);
-  const [sendingQuote, setSendingQuote] = useState(false);
-  const [editableEmail, setEditableEmail] = useState("");
-  const [quoteAttachments, setQuoteAttachments] = useState<AttachedFile[]>([]);
+  const [creatingDraft, setCreatingDraft] = useState<"email" | "quote" | null>(null);
   const [outboundOpen, setOutboundOpen] = useState(false);
   const [outboundNumber, setOutboundNumber] = useState("");
   const [outboundName, setOutboundName] = useState("");
   const [clearingResolved, setClearingResolved] = useState(false);
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [clearConfirmStep, setClearConfirmStep] = useState<"archive" | "delete" | null>(null);
-  const draftRef = useRef<HTMLDivElement>(null);
-
-  // Sync editable email when selectedCall changes
-  useEffect(() => {
-    setEditableEmail(selectedCall?.email || "");
-  }, [selectedCall?.id, selectedCall?.email]);
-
   const { data: pendingCalls = [], isLoading: loadingPending } = useCalls({ neq: "resolved" });
   const { data: resolvedCalls = [], isLoading: loadingResolved } = useCalls({ eq: "resolved" });
 
@@ -83,14 +84,16 @@ export default function Calls() {
       return (data || []).map(r => r.call_id).filter(Boolean) as string[];
     },
   });
+  // An unsent draft already waiting in the Inbox for the open call
+  const { data: openDraftId = null, isFetching: checkingDraft } = useQuery({
+    queryKey: ["call_open_draft", selectedCall?.id],
+    enabled: !!selectedCall?.id && selectedCall?.category !== "OUTBOUND",
+    staleTime: 0,
+    queryFn: () => findOpenDraft(selectedCall!.id),
+  });
   const updateCall = useUpdateCall();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-
-  const refreshSelectedCall = async (id: string) => {
-    const { data } = await supabase.from("calls").select("*").eq("id", id).single();
-    if (data) setSelectedCall(data as unknown as Call);
-  };
 
   const handleResolve = async (id: string) => {
     await updateCall.mutateAsync({ id, status: "resolved" as any, resolved_at: new Date().toISOString() });
@@ -104,108 +107,32 @@ export default function Calls() {
     setSelectedCall(null);
   };
 
-  const handleGenerateQuote = async (call: Call) => {
-    setGeneratingQuote(true);
+  const openDraftInInbox = (emailId: string) => {
+    // Drop the cached inbox so it loads fresh and includes the new draft
+    queryClient.removeQueries({ queryKey: ["emails"] });
+    setSelectedCall(null);
+    navigate("/inbox", { state: { openEmailId: emailId } });
+  };
+
+  const handleCreateDraft = async (call: Call, wantsQuote: boolean) => {
+    setCreatingDraft(wantsQuote ? "quote" : "email");
     try {
       const res = await fetch("https://bottlesandprint.app.n8n.cloud/webhook/generate-call-quote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          call_id: call.id,
-          caller_name: call.caller_name,
-          company_name: call.company_name,
-          email: call.email,
-          phone_number: call.phone_number,
-          call_reason: call.call_reason,
-          quote_details: call.quote_details,
-          summary: call.summary,
-        }),
+        body: JSON.stringify(buildCallDraftPayload(call, wantsQuote)),
       });
       if (!res.ok) throw new Error("Webhook failed");
-      toast.success("Quote generated successfully");
       queryClient.invalidateQueries({ queryKey: ["calls"] });
-      await refreshSelectedCall(call.id);
+      queryClient.invalidateQueries({ queryKey: ["call_open_draft", call.id] });
+      const draftId = await findOpenDraft(call.id).catch(() => null);
+      toast.success(draftId ? "Draft created" : "Draft created. Check your inbox.");
+      if (draftId) openDraftInInbox(draftId);
     } catch {
-      toast.error("Failed to generate quote");
+      toast.error("Failed to create draft");
     } finally {
-      setGeneratingQuote(false);
+      setCreatingDraft(null);
     }
-  };
-
-  const handleSendQuote = async (call: Call) => {
-    setSendingQuote(true);
-    try {
-      const res = await fetch("https://bottlesandprint.app.n8n.cloud/webhook/email-actions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "send_new",
-          to_email: call.email,
-          subject: "Quote from Bottles & Print",
-          draft: call.draft_response,
-          email_id: "",
-          attachments: quoteAttachments.map(a => ({ filename: a.filename, mimeType: a.mimeType, data: a.data })),
-        }),
-      });
-      if (!res.ok) throw new Error("Send failed");
-
-      // Archive a copy in the emails table so it appears in Inbox → Sent
-      await supabase.from("emails").insert({
-        status: "approved_sent",
-        approved_sent_at: new Date().toISOString(),
-        subject: "Quote from Bottles & Print",
-        draft_response: call.draft_response,
-        to_email_all: call.email,
-        to_recipients: call.email,
-        from_email: "abu@bottlesandprint.com",
-        from_name: "Bottles & Print",
-        category: "QUOTE",
-        body: call.draft_response,
-      } as any);
-
-      // Schedule follow-ups if call has an email address
-      if (call.email) {
-        const now = new Date();
-        const sevenDays = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
-        const fourteenDays = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000).toISOString();
-        await supabase.from("follow_ups").insert([
-          {
-            email_id: null,
-            client_email: call.email,
-            client_name: call.caller_name,
-            subject: "Quote from Bottles & Print",
-            follow_up_number: 1,
-            scheduled_for: sevenDays,
-            sent: false,
-            cancelled: false,
-          },
-          {
-            email_id: null,
-            client_email: call.email,
-            client_name: call.caller_name,
-            subject: "Quote from Bottles & Print",
-            follow_up_number: 2,
-            scheduled_for: fourteenDays,
-            sent: false,
-            cancelled: false,
-          },
-        ] as any);
-      }
-
-      await updateCall.mutateAsync({ id: call.id, status: "resolved" as any, resolved_at: new Date().toISOString() });
-      queryClient.invalidateQueries({ queryKey: ["emails"] });
-      setQuoteAttachments([]);
-      toast.success("Quote sent and call resolved");
-      setSelectedCall(null);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to send quote");
-    } finally {
-      setSendingQuote(false);
-    }
-  };
-
-  const canGenerateQuote = (call: Call) => {
-    return call.category?.startsWith("SALES") ?? false;
   };
 
   const formatTime = (dateStr: string | null) => {
@@ -422,7 +349,7 @@ export default function Calls() {
                     <CategoryBadge category={call.category} />
                     {call.status === "quote_generated" && (
                       <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
-                        Quote Ready
+                        Draft Ready
                       </span>
                     )}
                     {call.status === "resolved" && emailResolvedCallIds.includes(call.id) && (
@@ -479,7 +406,7 @@ export default function Calls() {
                   <CategoryBadge category={selectedCall.category} />
                   {selectedCall.status === "quote_generated" && (
                     <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
-                      Quote Ready
+                      Draft Ready
                     </span>
                   )}
                 </div>
@@ -557,75 +484,34 @@ export default function Calls() {
                   </div>
                 )}
 
-                {/* Generate Quote button */}
-                {canGenerateQuote(selectedCall) && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="rounded-xl gap-1.5 text-xs bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-900/30 dark:border-emerald-700 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
-                    disabled={generatingQuote}
-                    onClick={() => handleGenerateQuote(selectedCall)}
-                  >
-                    {generatingQuote ? <Loader2 size={14} className="animate-spin" /> : null}
-                    Create Draft
+                {/* Draft from this call. Editing and sending happen in the Inbox. */}
+                {openDraftId ? (
+                  <Button size="sm" className="rounded-xl gap-1.5 text-xs" onClick={() => openDraftInInbox(openDraftId)}>
+                    <Mail size={14} /> Open Draft in Inbox
                   </Button>
-                )}
-
-                {/* Editable To email */}
-                {selectedCall.draft_response && (
-                  <div>
-                    <h3 className="text-xs font-medium text-muted-foreground mb-1 font-sans">To</h3>
-                    <Input
-                      type="email"
-                      value={editableEmail}
-                      onChange={e => setEditableEmail(e.target.value)}
-                      placeholder="recipient@example.com"
-                      className="rounded-lg h-8 text-sm"
-                    />
+                ) : canDraftFromCall(selectedCall) ? (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      className="rounded-xl gap-1.5 text-xs"
+                      disabled={!!creatingDraft || checkingDraft}
+                      onClick={() => handleCreateDraft(selectedCall, false)}
+                    >
+                      {creatingDraft === "email" ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}
+                      Draft Email
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="rounded-xl gap-1.5 text-xs"
+                      disabled={!!creatingDraft || checkingDraft}
+                      onClick={() => handleCreateDraft(selectedCall, true)}
+                    >
+                      {creatingDraft === "quote" ? <Loader2 size={14} className="animate-spin" /> : null}
+                      Draft Quote
+                    </Button>
                   </div>
-                )}
-
-                {/* Draft quote email — editable */}
-                {selectedCall.draft_response && (
-                  <div>
-                    <h3 className="text-xs font-medium text-muted-foreground mb-1 font-sans">Draft Quote Email</h3>
-                    <div className="mb-2">
-                      <TemplateShortcuts editorRef={draftRef} />
-                    </div>
-                    <div
-                      ref={draftRef}
-                      contentEditable
-                      suppressContentEditableWarning
-                      className="text-sm font-sans bg-muted/30 rounded-lg p-4 border border-border prose prose-sm max-w-none focus:outline-none focus:ring-1 focus:ring-primary/30 min-h-[120px]"
-                      dangerouslySetInnerHTML={{ __html: selectedCall.draft_response }}
-                    />
-                  </div>
-                )}
-
-                {/* Attachments for quote */}
-                {selectedCall.draft_response && (
-                  <div>
-                    <h3 className="text-xs font-medium text-muted-foreground mb-1 font-sans">Attachments</h3>
-                    <AttachmentPicker files={quoteAttachments} onChange={setQuoteAttachments} />
-                  </div>
-                )}
-
-                {/* Send Quote button */}
-                {editableEmail && selectedCall.draft_response && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="rounded-xl gap-1.5 text-xs bg-amber-50 border-amber-600 text-amber-800 hover:bg-amber-100 dark:bg-amber-900/30 dark:border-amber-700 dark:text-amber-300 dark:hover:bg-amber-900/50"
-                    disabled={sendingQuote}
-                    onClick={() => {
-                      const editedDraft = draftRef.current?.innerHTML || selectedCall.draft_response;
-                      handleSendQuote({ ...selectedCall, email: editableEmail, draft_response: editedDraft });
-                    }}
-                  >
-                    {sendingQuote ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-                    Send Quote
-                  </Button>
-                )}
+                ) : null}
 
                 {/* Transcript */}
                 {selectedCall.transcript && (
