@@ -6,11 +6,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { ArrowLeft, CheckCircle, XCircle, Pencil, Trash2, RefreshCw, Upload, FileText, ExternalLink, Archive, RotateCcw } from "lucide-react";
+import { ArrowLeft, CheckCircle, XCircle, Pencil, Trash2, Upload, FileText, ExternalLink, Archive, RotateCcw } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { ClientForm } from "./Clients";
-import { syncClientToQB, pushClientToMoneySlate } from "@/lib/quickbooks";
+import { pushClientToMoneySlate } from "@/lib/quickbooks";
 
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>();
@@ -111,7 +111,6 @@ export default function ClientDetail() {
           <Button variant="outline" size="sm" onClick={handleArchiveClick}><Archive size={14} className="mr-1" /> Archive</Button>
         )}
         <Button variant="outline" size="sm" onClick={handleDeleteClick} className="text-destructive hover:text-destructive"><Trash2 size={14} className="mr-1" /> Delete</Button>
-        <Button variant="outline" size="sm" onClick={() => syncClientToQB(client)}><RefreshCw size={14} className="mr-1" /> Sync to QuickBooks</Button>
       </div>
 
       <div className="grid grid-cols-2 gap-4">

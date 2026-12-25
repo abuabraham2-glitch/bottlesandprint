@@ -8,7 +8,7 @@ interface TemplateShortcutsProps {
 
 const PROOF_TEXT = `See attached proof. Let me know if approved for film. Remember to print it out as "actual size" and not "to scale" or "fit to page". After putting it up against the bottle/jar, please make sure to check all the text, spacing, and colors to make sure everything is correct. Once proof is approved and film is made, it cannot be altered.`;
 
-const ORDER_COMPLETE_TEXT = `I just sent the invoice over via QuickBooks. Please see ACH information below.
+const ORDER_COMPLETE_TEXT = `I just sent the invoice over. Please see ACH information below.
 
 ACH Information:
 Thread Bank

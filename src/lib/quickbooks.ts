@@ -1,44 +1,10 @@
+// Money Slate is the only accounting system. QuickBooks was removed in December 2026.
+// The file keeps its old name so existing imports still work.
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 
-const WEBHOOK_URL = "https://bottlesandprint.app.n8n.cloud/webhook/b6dc8d57-3e50-4b28-bb6f-0fe08bbf1dc4";
 const MONEYSLATE_URL = "https://moneyslate.lovable.app/api/command-center";
 const MONEYSLATE_API_KEY = "5ebd79350fd9eba9706751108ab83aec15d1b8d1c9690ba3";
-
-async function postToWebhook(payload: Record<string, any>): Promise<boolean> {
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
-    const res = await fetch(WEBHOOK_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-    if (!res.ok) {
-      const errorText = await res.text().catch(() => "");
-      console.error("QB webhook error:", {
-        status: res.status,
-        statusText: res.statusText,
-        body: errorText,
-        payload: { ...payload, action: payload.action },
-      });
-    }
-    return res.ok;
-  } catch (err) {
-    console.error("QB webhook network error:", err, { action: payload.action });
-    return false;
-  }
-}
-
-async function addQbTodo(text: string) {
-  try {
-    await supabase.from("dashboard_todos").insert({ text: `QB: ${text}` } as any);
-  } catch (err) {
-    console.error("Failed to add QB todo:", err);
-  }
-}
 
 export async function getNextSequenceNumber(counterName: string): Promise<number | null> {
   try {
@@ -50,122 +16,6 @@ export async function getNextSequenceNumber(counterName: string): Promise<number
     return data as number;
   } catch {
     return null;
-  }
-}
-
-export async function syncClientToQB(client: {
-  company: string;
-  orders_email?: string | null;
-  orders_phone?: string | null;
-  street_address?: string | null;
-  city?: string | null;
-  state?: string | null;
-  zip?: string | null;
-}) {
-  try {
-    const ok = await postToWebhook({
-      action: "create_customer",
-      company: client.company,
-      email: client.orders_email || "",
-      phone: client.orders_phone || "",
-      street: client.street_address || "",
-      city: client.city || "",
-      state: client.state || "",
-      zip: client.zip || "",
-    });
-    if (ok) {
-      toast.success("Client synced to QuickBooks.");
-    } else {
-      console.error("QB syncClient failed: webhook returned non-ok response", { company: client.company });
-      toast.error("Failed to sync client. Please try again.");
-    }
-    return ok;
-  } catch (err) {
-    console.error("QB syncClient error:", err, { company: client.company });
-    toast.error("Failed to sync client. Please try again.");
-    return false;
-  }
-}
-
-export async function pushInvoiceToQB(params: {
-  company: string;
-  client_po: string;
-  items: { description: string; quantity: number }[];
-  docNumber: string;
-}): Promise<{ ok: boolean; docNumber?: string }> {
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
-    const payload: Record<string, any> = {
-      action: "create_invoice",
-      company: params.company,
-      client_po: params.client_po,
-      items: params.items,
-      doc_number: params.docNumber,
-    };
-    const res = await fetch(WEBHOOK_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-    if (!res.ok) {
-      toast.error("Failed to push invoice to QuickBooks.");
-      return { ok: false };
-    }
-    let docNumber: string | undefined;
-    try {
-      const json = await res.json();
-      docNumber = json?.DocNumber || json?.Invoice?.DocNumber;
-    } catch {
-      /* ignore parse errors */
-    }
-    toast.success("Invoice draft created in QuickBooks.");
-    return { ok: true, docNumber };
-  } catch {
-    toast.error("Failed to push invoice to QuickBooks.");
-    return { ok: false };
-  }
-}
-
-export async function pushVendorPoToQB(params: {
-  items: { description: string; quantity: number; memo: string }[];
-  docNumber: string;
-}): Promise<{ ok: boolean; docNumber?: string }> {
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
-    const combinedMemo = params.items.map((i) => i.memo).join(" | ");
-    const payload: Record<string, any> = {
-      action: "create_vendor_po",
-      items: params.items,
-      memo: combinedMemo,
-      doc_number: params.docNumber,
-    };
-    const res = await fetch(WEBHOOK_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-    if (!res.ok) {
-      toast.error("Failed to create Vendor PO in QuickBooks.");
-      return { ok: false };
-    }
-    let docNumber: string | undefined;
-    try {
-      const json = await res.json();
-      docNumber = json?.PurchaseOrder?.DocNumber || json?.DocNumber;
-    } catch {
-      /* ignore parse errors */
-    }
-    toast.success("Vendor PO draft created in QuickBooks.");
-    return { ok: true, docNumber };
-  } catch {
-    toast.error("Failed to create Vendor PO in QuickBooks.");
-    return { ok: false };
   }
 }
 
@@ -186,7 +36,7 @@ export async function pushToMoneySlate(payload: Record<string, any>, opts?: { qu
       json = await res.json();
     } catch {}
     if (res.ok && json && json.success) {
-      if (!quiet) toast.success(`Also created in Money Slate (${json.invoice_number || json.po_number || "ok"})`);
+      if (!quiet) toast.success(`Created in Money Slate (${json.invoice_number || json.po_number || "ok"})`);
       return true;
     }
     if (!quiet) toast.error(`Money Slate push failed: ${(json && json.error) || res.status}`);
@@ -218,7 +68,7 @@ export async function pushClientToMoneySlate(client: {
   ap_phone?: string | null;
   archived?: boolean | null;
 }) {
-  return pushToMoneySlate(
+  const ok = await pushToMoneySlate(
     {
       action: "create_customer",
       external_id: client.id,
@@ -247,6 +97,9 @@ export async function pushClientToMoneySlate(client: {
     },
     { quiet: true },
   );
+  // Success stays silent. A failure must be visible, because nothing else holds a copy.
+  if (!ok) toast.error("Client saved here, but Money Slate did not update. Open the client and save it again.");
+  return ok;
 }
 
 export function buildOrderDescription(order: {

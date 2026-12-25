@@ -16,7 +16,7 @@ export default function Privacy() {
 
           <div>
             <h2 className="font-serif text-lg mb-1">Third-Party Services</h2>
-            <p>This application integrates with QuickBooks Online for invoicing and accounting purposes. Data shared with QuickBooks Online is limited to customer names, addresses, and invoice/payment details necessary for accounting functions.</p>
+            <p>This application sends client names, contact information, addresses, and invoice and purchase order details to Money Slate, our own accounting application.</p>
           </div>
 
           <div>
@@ -26,7 +26,7 @@ export default function Privacy() {
 
           <div>
             <h2 className="font-serif text-lg mb-1">Data Sharing</h2>
-            <p>We do not sell, share, or distribute any data to third parties beyond the QuickBooks Online integration described above.</p>
+            <p>We do not sell client data.</p>
           </div>
 
           <div>

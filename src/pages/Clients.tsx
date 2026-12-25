@@ -12,7 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import AddressFields from "@/components/AddressFields";
-import { syncClientToQB, pushClientToMoneySlate } from "@/lib/quickbooks";
+import { pushClientToMoneySlate } from "@/lib/quickbooks";
 import { supabase } from "@/integrations/supabase/client";
 
 export default function Clients() {
@@ -374,8 +374,6 @@ export function ClientForm({ onSuccess, initialData }: { onSuccess: () => void; 
   const createClient = useCreateClient();
   const updateClient = useUpdateClient();
   const isEdit = !!initialData;
-  const [syncPromptOpen, setSyncPromptOpen] = useState(false);
-  const [savedClient, setSavedClient] = useState<any>(null);
   const [form, setForm] = useState({
     company: initialData?.company || "",
     contact_name: initialData?.contact_name || "",
@@ -535,15 +533,6 @@ export function ClientForm({ onSuccess, initialData }: { onSuccess: () => void; 
       }
     }
 
-    setSavedClient(form);
-    setSyncPromptOpen(true);
-  };
-
-  const handleSyncResponse = async (sync: boolean) => {
-    setSyncPromptOpen(false);
-    if (sync && savedClient) {
-      await syncClientToQB(savedClient);
-    }
     onSuccess();
   };
 
@@ -665,20 +654,6 @@ export function ClientForm({ onSuccess, initialData }: { onSuccess: () => void; 
         </Button>
       </form>
 
-      <AlertDialog open={syncPromptOpen} onOpenChange={setSyncPromptOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Sync to QuickBooks?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Would you like to sync this client to QuickBooks?
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => handleSyncResponse(false)}>No</AlertDialogCancel>
-            <AlertDialogAction onClick={() => handleSyncResponse(true)}>Yes</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </>
   );
 }

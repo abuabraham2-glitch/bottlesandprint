@@ -63,9 +63,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  syncClientToQB,
-  pushInvoiceToQB,
-  pushVendorPoToQB,
   buildOrderDescription,
   pushToMoneySlate,
   getNextSequenceNumber,
@@ -251,12 +248,12 @@ export default function OrderDetail() {
   const moveStage = async (newStage: string, override: boolean = false) => {
     // Guard: require vendor_po_reviewed before WIP
     if (newStage === "wip" && !order.vendor_po_reviewed) {
-      toast.error("Vendor PO must be reviewed in QuickBooks before moving to WIP.");
+      toast.error("Vendor PO must be reviewed in Money Slate before moving to WIP.");
       return;
     }
     // Guard: require invoice_reviewed before Completed
     if (newStage === "completed" && !order.invoice_reviewed) {
-      toast.error("Invoice must be reviewed in QuickBooks before moving to Completed.");
+      toast.error("Invoice must be reviewed in Money Slate before moving to Completed.");
       return;
     }
     // Soft gate: payment not confirmed → open confirmation dialog
@@ -273,13 +270,19 @@ export default function OrderDetail() {
     if (newStage === "completed") {
       await updateCatalogLastRun(order.client_id, order.item_name);
       queryClient.invalidateQueries({ queryKey: ["catalog"] });
-      // Auto-send completion email to client
-      if (order.clients?.email) {
-        const { subject, body } = getCompletedStageEmail(order.clients.contact_name || order.clients.company);
+      // Auto-send completion email (invoice + ACH details). Goes to accounts payable when we have
+      // that email, otherwise to the main contact, the same as the invoice itself.
+      const ap = order.clients as { ap_email?: string | null; ap_contact_name?: string | null } | undefined;
+      const apEmail = ap?.ap_email?.trim();
+      const billingEmail = apEmail || order.clients?.email;
+      if (order.clients && billingEmail) {
+        const billingName =
+          (apEmail ? ap?.ap_contact_name : order.clients.contact_name) || order.clients.company;
+        const { subject, body } = getCompletedStageEmail(billingName);
         try {
           await sendStageEmail({
-            to_email: order.clients.email,
-            to_name: order.clients.contact_name || order.clients.company,
+            to_email: billingEmail,
+            to_name: billingName,
             subject,
             body_html: body,
             order_id: order.id,
@@ -328,7 +331,7 @@ export default function OrderDetail() {
   };
 
   const doCreateInvoice = async (combined: boolean) => {
-    // No longer generating invoice number in-app; QB will auto-assign
+    // The invoice number is assigned when the invoice is pushed to Money Slate
     await update({ invoiced: true });
     if (combined) {
       for (const ro of relatedOrders) {
@@ -859,12 +862,6 @@ export default function OrderDetail() {
                     }
                     const vendorPoNumber = seqNum.toString();
                     await update({ vendor_po: vendorPoNumber, vendor_po_reviewed: false });
-                    const items = orderItems.map((item) => ({
-                      description: `${order.clients?.company || ""} - ${buildOrderDescription(item)}`,
-                      quantity: item.quantity || 1,
-                      memo: [item.item_name, item.bottle_size].filter(Boolean).join(" "),
-                    }));
-                    await pushVendorPoToQB({ items, docNumber: vendorPoNumber });
                     await pushToMoneySlate({
                       action: "create_vendor_po",
                       vendor_external_id: "arco",
@@ -883,7 +880,7 @@ export default function OrderDetail() {
                     });
                   }}
                 >
-                  <RefreshCw size={10} className="mr-1" /> Push Vendor PO to QuickBooks
+                  <RefreshCw size={10} className="mr-1" /> Push Vendor PO to Money Slate
                 </Button>
               </div>
             }
@@ -943,16 +940,6 @@ export default function OrderDetail() {
                     }
                     const invoiceNumber = seqNum.toString();
                     await update({ invoice_num: invoiceNumber, invoice_reviewed: false });
-                    const items = orderItems.map((item) => ({
-                      description: buildOrderDescription(item),
-                      quantity: item.quantity || 1,
-                    }));
-                    await pushInvoiceToQB({
-                      company: order.clients?.company || "",
-                      client_po: order.client_po || "",
-                      items,
-                      docNumber: invoiceNumber,
-                    });
                     await pushToMoneySlate({
                       action: "create_invoice",
                       client_external_id: order.clients?.id || "",
@@ -972,7 +959,7 @@ export default function OrderDetail() {
                     });
                   }}
                 >
-                  <RefreshCw size={10} className="mr-1" /> Push to QB
+                  <RefreshCw size={10} className="mr-1" /> Push Invoice to Money Slate
                 </Button>
               </div>
             )}
@@ -994,10 +981,10 @@ export default function OrderDetail() {
                 <Checkbox checked={(order as any).paid || false} onCheckedChange={(v) => update({ paid: !!v })} />
               </div>
             </div>
-            {/* QB Review Checkboxes */}
+            {/* Money Slate review checkboxes */}
             {(order.invoiced || order.invoice_num) && (
               <label className="flex items-center justify-between cursor-pointer">
-                <span className="text-muted-foreground">Invoice reviewed in QB</span>
+                <span className="text-muted-foreground">Invoice reviewed in Money Slate</span>
                 <Checkbox
                   checked={(order as any).invoice_reviewed || false}
                   onCheckedChange={(v) => update({ invoice_reviewed: !!v })}
@@ -1006,7 +993,7 @@ export default function OrderDetail() {
             )}
             {order.vendor_po && (
               <label className="flex items-center justify-between cursor-pointer">
-                <span className="text-muted-foreground">Vendor PO reviewed in QB</span>
+                <span className="text-muted-foreground">Vendor PO reviewed in Money Slate</span>
                 <Checkbox
                   checked={(order as any).vendor_po_reviewed || false}
                   onCheckedChange={(v) => update({ vendor_po_reviewed: !!v })}
