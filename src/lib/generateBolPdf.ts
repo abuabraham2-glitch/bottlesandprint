@@ -1,6 +1,7 @@
 import { jsPDF } from "jspdf";
 import { formatDateShort } from "@/lib/constants";
 import type { Order } from "@/lib/data";
+import { todayPacific } from "@/lib/orderAccounting";
 
 interface BolOptions {
   bolNumber: string;
@@ -89,7 +90,7 @@ export function generateBolPdf({ bolNumber, carrier, order, combinedOrders }: Bo
 
     pdf.setFontSize(14);
     bold(`BOL#: ${bolNumber}`, pw - mx - 6, y + 14, { align: "right" });
-    const dateStr = formatDateShort(new Date().toISOString().split("T")[0]);
+    const dateStr = formatDateShort(todayPacific());
     bold(`Date: ${dateStr}`, pw - mx - 6, y + 30, { align: "right" });
 
     y += topHeaderH;

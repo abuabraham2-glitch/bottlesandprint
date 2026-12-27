@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { todayPacific } from "@/lib/orderAccounting";
 
 // Helpers for storage paths
 export function extractStoragePath(fileUrl: string): string {
@@ -450,7 +451,7 @@ export function useArchiveOrder() {
         quantity: order.quantity,
         pass: order.pass,
         comments: order.notes,
-        date_completed: now.toISOString().split("T")[0],
+        date_completed: todayPacific(),
         original_order_id: order.id,
       };
       const { error: archiveError } = await supabase.from("archived_orders").insert(archived);

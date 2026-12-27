@@ -58,16 +58,13 @@ import {
   Download,
   ArrowDown,
   Link2,
-  RefreshCw,
   Plus,
   X,
 } from "lucide-react";
-import {
-  buildOrderDescription,
-  pushToMoneySlate,
-  getNextSequenceNumber,
-} from "@/lib/quickbooks";
+import { pushToMoneySlate, getNextSequenceNumber } from "@/lib/quickbooks";
 import { invoiceLines, vendorPoLines } from "@/lib/moneySlateLines";
+import { ordersOnSameInvoice, ordersOnSamePo, stageEmailContact, todayPacific } from "@/lib/orderAccounting";
+import { MoneySlateRow } from "@/components/orders/MoneySlateRow";
 import { toast } from "sonner";
 import { useState, useCallback, useRef, useMemo } from "react";
 import { format, addWeeks } from "date-fns";
@@ -174,7 +171,8 @@ export default function OrderDetail() {
   const [deleteOrderOpen, setDeleteOrderOpen] = useState(false);
 
   const [bolChoiceOpen, setBolChoiceOpen] = useState(false);
-  const [invoiceChoiceOpen, setInvoiceChoiceOpen] = useState(false);
+  const [creating, setCreating] = useState<"invoice" | "po" | null>(null);
+  const creatingRef = useRef(false);
 
   const [editingVendorPo, setEditingVendorPo] = useState(false);
   const [vendorPoValue, setVendorPoValue] = useState("");
@@ -224,10 +222,7 @@ export default function OrderDetail() {
     }
   }, [order, update]);
 
-  const relatedOrders = useMemo(() => {
-    if (!order?.client_po) return [];
-    return allOrders.filter((o) => o.client_po === order.client_po && o.id !== order.id && !o.archived);
-  }, [order, allOrders]);
+  const relatedOrders = useMemo(() => (order ? ordersOnSamePo(order, allOrders) : []), [order, allOrders]);
 
   const hasRelatedOrders = relatedOrders.length > 0;
 
@@ -254,7 +249,11 @@ export default function OrderDetail() {
     }
     // Guard: require invoice_reviewed before Completed
     if (newStage === "completed" && !order.invoice_reviewed) {
-      toast.error("Invoice must be reviewed in Money Slate before moving to Completed.");
+      toast.error(
+        order.invoice_num
+          ? "Invoice must be reviewed in Money Slate before moving to Completed."
+          : "Create the invoice and review it in Money Slate before moving to Completed.",
+      );
       return;
     }
     // Soft gate: payment not confirmed → open confirmation dialog
@@ -268,81 +267,170 @@ export default function OrderDetail() {
       updates.due_date = format(addWeeks(new Date(), 4), "yyyy-MM-dd");
     }
     await update(updates);
-    if (newStage === "completed") {
-      await updateCatalogLastRun(order.client_id, order.item_name);
+    // Moving an order back must not email the client again.
+    const movingForward = STAGES.findIndex((s) => s.key === newStage) > stageIndex;
+    if (newStage === "completed" && movingForward) {
+      const names = new Set(orderItems.length ? orderItems.map((i) => i.item_name) : [order.item_name]);
+      for (const name of names) await updateCatalogLastRun(order.client_id, name);
       queryClient.invalidateQueries({ queryKey: ["catalog"] });
-      // Auto-send completion email (invoice + ACH details). Goes to accounts payable when we have
-      // that email, otherwise to the main contact, the same as the invoice itself.
-      const ap = order.clients as { ap_email?: string | null; ap_contact_name?: string | null } | undefined;
-      const apEmail = ap?.ap_email?.trim();
-      const billingEmail = apEmail || order.clients?.email;
-      if (order.clients && billingEmail) {
-        const billingName =
-          (apEmail ? ap?.ap_contact_name : order.clients.contact_name) || order.clients.company;
-        const { subject, body } = getCompletedStageEmail(billingName);
-        try {
-          await sendStageEmail({
-            to_email: billingEmail,
-            to_name: billingName,
-            subject,
-            body_html: body,
-            order_id: order.id,
-            category: "ORDER_UPDATE",
-          });
-          toast.success("Completion email sent to client");
-        } catch {
-          toast.error("Failed to send completion email");
-        }
-      }
     }
-    if (newStage === "to_ship") {
-      // Auto-send ship stage email to client
-      if (order.clients?.email) {
-        const { subject, body } = getShipStageEmail(order.clients.contact_name || order.clients.company, !!order.paid);
+    if ((newStage === "completed" || newStage === "to_ship") && movingForward) {
+      const contact = stageEmailContact(order.clients, newStage);
+      const what = newStage === "completed" ? "Completion email" : "Ship notification";
+      if (!contact) {
+        toast.warning(
+          `No email on file for ${order.clients?.company || "this client"}, so no ${what.toLowerCase()} was sent.`,
+          { duration: 10000 },
+        );
+      } else {
+        const { subject, body } =
+          newStage === "completed"
+            ? getCompletedStageEmail(contact.name)
+            : getShipStageEmail(contact.name, !!order.paid);
         try {
           await sendStageEmail({
-            to_email: order.clients.email,
-            to_name: order.clients.contact_name || order.clients.company,
+            to_email: contact.email,
+            to_name: contact.name,
             subject,
             body_html: body,
             order_id: order.id,
             category: "ORDER_UPDATE",
           });
-          toast.success("Ship notification sent to client");
+          toast.success(`${what} sent to ${contact.email}`);
         } catch {
-          toast.error("Failed to send ship notification");
+          toast.error(`Failed to send ${what.toLowerCase()}`);
         }
       }
     }
     toast.success(`Order moved to ${STAGES.find((s) => s.key === newStage)?.label}`);
   };
 
-  // Check if this order shares its Client PO with others
-  const isSharedPo = hasRelatedOrders;
-  const allRelatedShipped = isSharedPo && relatedOrders.every((o) => o.shipped);
-  const allGroupShipped = isSharedPo && order.shipped && allRelatedShipped;
+  const invoiceGroup = ordersOnSameInvoice(order, relatedOrders);
 
-  const createInvoice = async () => {
-    // For shared PO orders, don't allow individual invoice creation
-    if (isSharedPo) {
-      toast.error("Multiple orders share this PO — invoice will be generated when all orders are complete.");
-      return;
+  const toPushItems = (items: OrderItem[]) =>
+    items.map((item) => ({
+      item_name: item.item_name,
+      bottle_size: item.bottle_size,
+      bottle_color: item.bottle_color,
+      material: item.material,
+      bottle_type: item.bottle_type,
+      num_colors: item.num_colors,
+      quantity: item.quantity,
+    }));
+
+  // One click = one document, even on a double-click.
+  const runOnce = async (kind: "invoice" | "po", work: () => Promise<void>) => {
+    if (creatingRef.current) return;
+    creatingRef.current = true;
+    setCreating(kind);
+    try {
+      await work();
+    } catch (e) {
+      console.error("Create in Money Slate failed:", e);
+      toast.error("Something went wrong. Check Money Slate before trying again.");
+    } finally {
+      creatingRef.current = false;
+      setCreating(null);
     }
-    await doCreateInvoice(false);
   };
 
-  const doCreateInvoice = async (combined: boolean) => {
-    // The invoice number is assigned when the invoice is pushed to Money Slate
-    await update({ invoiced: true });
-    if (combined) {
-      for (const ro of relatedOrders) {
-        await updateOrder.mutateAsync({ id: ro.id, invoiced: true } as any);
+  // The number is only saved here once Money Slate confirms it.
+  const notConfirmed = (what: string, num: string, field: string) =>
+    toast.error(
+      `${what} ${num} was not confirmed. Look for it in Money Slate. If it is there, type ${num} in "${field}" here. If not, try again.`,
+      { duration: 15000 },
+    );
+
+  const createVendorPo = () =>
+    runOnce("po", async () => {
+      const priced = vendorPoLines(orderItems);
+      if (priced.problem) {
+        toast.error(priced.problem);
+        return;
       }
-      toast.success(`Invoice created for ${relatedOrders.length + 1} items under PO ${order.client_po}`);
-    } else {
-      toast.success("Invoice created");
+      const seqNum = await getNextSequenceNumber("vendor_po");
+      if (seqNum === null) {
+        toast.error("Could not generate a PO number. Try again.");
+        return;
+      }
+      const num = seqNum.toString();
+      const sent = await pushToMoneySlate({
+        action: "create_vendor_po",
+        vendor_external_id: "arco",
+        client_company_name: order.clients?.company || "",
+        internal_po_number: num,
+        expected_delivery_date: null,
+        items: toPushItems(orderItems),
+        lines: priced.lines,
+      });
+      if (!sent) {
+        notConfirmed("Vendor PO", num, "Vendor PO");
+        return;
+      }
+      await update({ vendor_po: num, vendor_po_reviewed: false });
+      if (priced.needsPrice) {
+        toast.warning("No print price on file for this job, so Print is $0. Fill it in on the draft.");
+      }
+    });
+
+  const createInvoice = () =>
+    runOnce("invoice", async () => {
+      let items = orderItems;
+      if (invoiceGroup.length > 1) {
+        const { data, error } = await supabase
+          .from("order_items")
+          .select("*")
+          .in("order_id", invoiceGroup.map((o) => o.id))
+          .order("created_at");
+        if (error) {
+          toast.error("Could not load the items on the other orders. Try again.");
+          return;
+        }
+        items = data as unknown as OrderItem[];
+        const empty = invoiceGroup.find((o) => !items.some((i) => i.order_id === o.id));
+        if (empty) {
+          toast.error(`The order "${empty.item_name}" has no items. Add one, then try again.`);
+          return;
+        }
+      }
+      const priced = invoiceLines(items);
+      if (priced.problem) {
+        toast.error(priced.problem);
+        return;
+      }
+      const seqNum = await getNextSequenceNumber("invoice");
+      if (seqNum === null) {
+        toast.error("Could not generate an invoice number. Try again.");
+        return;
+      }
+      const num = seqNum.toString();
+      const sent = await pushToMoneySlate({
+        action: "create_invoice",
+        client_external_id: order.clients?.id || "",
+        client_po_number: order.client_po || "",
+        invoice_number: num,
+        due_date: null,
+        payment_terms: null,
+        items: toPushItems(items),
+        lines: priced.lines,
+      });
+      if (!sent) {
+        notConfirmed("Invoice", num, "Invoice #");
+        return;
+      }
+      for (const o of invoiceGroup) {
+        await updateOrder.mutateAsync({ id: o.id, invoiced: true, invoice_num: num, invoice_reviewed: false } as any);
+      }
+      if (priced.needsPrice) {
+        toast.warning("No print price on file for this job, so Print is $0. Fill it in on the draft.");
+      }
+    });
+
+  // One invoice can cover several orders, so reviewing it counts for all of them.
+  const setInvoiceReviewed = async (reviewed: boolean) => {
+    for (const o of order.invoice_num ? invoiceGroup : [order]) {
+      await updateOrder.mutateAsync({ id: o.id, invoice_reviewed: reviewed } as any);
     }
-    setInvoiceChoiceOpen(false);
   };
 
   const handleArchive = async () => {
@@ -665,7 +753,7 @@ export default function OrderDetail() {
             {order.bol_signed && (
               <Button
                 onClick={() => {
-                  update({ shipped: true, ship_date: new Date().toISOString().split("T")[0] });
+                  update({ shipped: true, ship_date: todayPacific() });
                   moveStage("close");
                 }}
               >
@@ -675,11 +763,6 @@ export default function OrderDetail() {
           </>
         )}
         {order.stage === "close" && <Button onClick={handleArchive}>Archive & Close Order</Button>}
-        {(order.stage === "preflight" || order.stage === "wip") && !order.invoiced && !isSharedPo && (
-          <Button variant="outline" onClick={createInvoice} className="ml-auto">
-            Invoice Early
-          </Button>
-        )}
       </div>
 
       {/* Two Column Layout */}
@@ -848,139 +931,35 @@ export default function OrderDetail() {
                 )}
               </div>
             </div>
-            {
-              <div className="flex justify-between items-center">
-                <span className="text-muted-foreground">Push Vendor PO</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 text-xs"
-                  onClick={async () => {
-                    const priced = vendorPoLines(orderItems);
-                    if (priced.problem) {
-                      toast.error(priced.problem);
-                      return;
-                    }
-                    const seqNum = await getNextSequenceNumber("vendor_po");
-                    if (seqNum === null) {
-                      toast.error("Could not generate a PO number. Try again.");
-                      return;
-                    }
-                    const vendorPoNumber = seqNum.toString();
-                    await update({ vendor_po: vendorPoNumber, vendor_po_reviewed: false });
-                    const sent = await pushToMoneySlate({
-                      action: "create_vendor_po",
-                      vendor_external_id: "arco",
-                      client_company_name: order.clients?.company || "",
-                      internal_po_number: vendorPoNumber,
-                      expected_delivery_date: null,
-                      items: orderItems.map((item) => ({
-                        item_name: item.item_name,
-                        bottle_size: item.bottle_size,
-                        bottle_color: item.bottle_color,
-                        material: item.material,
-                        bottle_type: item.bottle_type,
-                        num_colors: item.num_colors,
-                        quantity: item.quantity,
-                      })),
-                      lines: priced.lines,
-                    });
-                    if (sent && priced.needsPrice) {
-                      toast.warning("No print price on file for this job, so Print is $0. Fill it in on the draft.");
-                    }
-                  }}
-                >
-                  <RefreshCw size={10} className="mr-1" /> Push Vendor PO to Money Slate
-                </Button>
-              </div>
-            }
-            <Detail
-              label="Invoiced"
-              value={order.invoiced ? (order.invoice_num ? `Yes — ${order.invoice_num}` : "Yes") : "No"}
+            <MoneySlateRow
+              kind="Vendor PO"
+              number={order.vendor_po}
+              reviewed={!!order.vendor_po_reviewed}
+              createLabel="Create Vendor PO"
+              busy={creating === "po"}
+              onCreate={createVendorPo}
             />
-            {isSharedPo && !allGroupShipped && !order.invoiced && (
+            <EditableField
+              label="Invoice #"
+              value={order.invoice_num}
+              onSave={(val) => {
+                const num = val.trim() || null;
+                update({ invoice_num: num, invoiced: !!num, invoice_reviewed: false });
+                toast.success("Updated successfully");
+              }}
+            />
+            <MoneySlateRow
+              kind="Invoice"
+              number={order.invoice_num}
+              reviewed={!!order.invoice_reviewed}
+              createLabel={invoiceGroup.length > 1 ? "Create Combined Invoice" : "Create Invoice"}
+              busy={creating === "invoice"}
+              onCreate={createInvoice}
+            />
+            {invoiceGroup.length > 1 && (
               <p className="text-xs text-amber-600">
-                Multiple orders share this PO — invoice will be generated when all orders are complete.
+                {invoiceGroup.length} orders share this client PO, so they go on one invoice.
               </p>
-            )}
-            {isSharedPo && allGroupShipped && (
-              <div className="flex justify-between items-center">
-                <span className="text-muted-foreground">Combined Invoice</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 text-xs"
-                  onClick={async () => {
-                    const { utils, writeFile } = await import("xlsx");
-                    const rows = [order, ...relatedOrders].map((o) => ({
-                      "Client PO": o.client_po || "",
-                      "Product Name": o.item_name,
-                      Size: o.bottle_size || "",
-                      Material: o.material || "",
-                      Component: o.bottle_type || "",
-                      Quantity: o.quantity || 0,
-                      Description: buildOrderDescription(o),
-                    }));
-                    const ws = utils.json_to_sheet(rows);
-                    utils.sheet_add_aoa(ws, [[`${order.clients?.company || ""}`], [`PO: ${order.client_po || ""}`]], {
-                      origin: "A1",
-                    });
-                    const wb = utils.book_new();
-                    utils.book_append_sheet(wb, ws, "Invoice Summary");
-                    writeFile(wb, `Invoice-Summary-${order.client_po || "PO"}.xlsx`);
-                    toast.success("Invoice summary downloaded");
-                  }}
-                >
-                  Generate Combined Invoice Summary
-                </Button>
-              </div>
-            )}
-            {!isSharedPo && order.invoiced && (
-              <div className="flex justify-between items-center">
-                <span className="text-muted-foreground">Push Invoice</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 text-xs"
-                  onClick={async () => {
-                    const priced = invoiceLines(orderItems);
-                    if (priced.problem) {
-                      toast.error(priced.problem);
-                      return;
-                    }
-                    const seqNum = await getNextSequenceNumber("invoice");
-                    if (seqNum === null) {
-                      toast.error("Could not generate an invoice number. Try again.");
-                      return;
-                    }
-                    const invoiceNumber = seqNum.toString();
-                    await update({ invoice_num: invoiceNumber, invoice_reviewed: false });
-                    const sent = await pushToMoneySlate({
-                      action: "create_invoice",
-                      client_external_id: order.clients?.id || "",
-                      client_po_number: order.client_po || "",
-                      invoice_number: invoiceNumber,
-                      due_date: null,
-                      payment_terms: null,
-                      items: orderItems.map((item) => ({
-                        item_name: item.item_name,
-                        bottle_size: item.bottle_size,
-                        bottle_color: item.bottle_color,
-                        material: item.material,
-                        bottle_type: item.bottle_type,
-                        num_colors: item.num_colors,
-                        quantity: item.quantity,
-                      })),
-                      lines: priced.lines,
-                    });
-                    if (sent && priced.needsPrice) {
-                      toast.warning("No print price on file for this job, so Print is $0. Fill it in on the draft.");
-                    }
-                  }}
-                >
-                  <RefreshCw size={10} className="mr-1" /> Push Invoice to Money Slate
-                </Button>
-              </div>
             )}
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">Paid</span>
@@ -1001,12 +980,12 @@ export default function OrderDetail() {
               </div>
             </div>
             {/* Money Slate review checkboxes */}
-            {(order.invoiced || order.invoice_num) && (
+            {(order.invoice_num || order.invoice_reviewed) && (
               <label className="flex items-center justify-between cursor-pointer">
                 <span className="text-muted-foreground">Invoice reviewed in Money Slate</span>
                 <Checkbox
                   checked={(order as any).invoice_reviewed || false}
-                  onCheckedChange={(v) => update({ invoice_reviewed: !!v })}
+                  onCheckedChange={(v) => setInvoiceReviewed(!!v)}
                 />
               </label>
             )}
@@ -1399,31 +1378,6 @@ export default function OrderDetail() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      {/* Invoice Choice Dialog (for grouped orders) */}
-      <Dialog open={invoiceChoiceOpen} onOpenChange={setInvoiceChoiceOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Create Invoice</DialogTitle>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            This order is part of PO {order.client_po} with {relatedOrders.length} other item
-            {relatedOrders.length > 1 ? "s" : ""}. What would you like to do?
-          </p>
-          <DialogFooter className="flex-col sm:flex-row gap-2">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setInvoiceChoiceOpen(false);
-                doCreateInvoice(false);
-              }}
-            >
-              Invoice this item only
-            </Button>
-            <Button onClick={() => doCreateInvoice(true)}>Invoice all {relatedOrders.length + 1} items</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* Vendor PO Apply to Group Dialog */}
       <Dialog open={vendorPoApplyOpen} onOpenChange={setVendorPoApplyOpen}>
