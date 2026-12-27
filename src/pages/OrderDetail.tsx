@@ -67,6 +67,7 @@ import {
   pushToMoneySlate,
   getNextSequenceNumber,
 } from "@/lib/quickbooks";
+import { invoiceLines, vendorPoLines } from "@/lib/moneySlateLines";
 import { toast } from "sonner";
 import { useState, useCallback, useRef, useMemo } from "react";
 import { format, addWeeks } from "date-fns";
@@ -855,6 +856,11 @@ export default function OrderDetail() {
                   size="sm"
                   className="h-7 text-xs"
                   onClick={async () => {
+                    const priced = vendorPoLines(orderItems);
+                    if (priced.problem) {
+                      toast.error(priced.problem);
+                      return;
+                    }
                     const seqNum = await getNextSequenceNumber("vendor_po");
                     if (seqNum === null) {
                       toast.error("Could not generate a PO number. Try again.");
@@ -862,7 +868,7 @@ export default function OrderDetail() {
                     }
                     const vendorPoNumber = seqNum.toString();
                     await update({ vendor_po: vendorPoNumber, vendor_po_reviewed: false });
-                    await pushToMoneySlate({
+                    const sent = await pushToMoneySlate({
                       action: "create_vendor_po",
                       vendor_external_id: "arco",
                       client_company_name: order.clients?.company || "",
@@ -877,7 +883,11 @@ export default function OrderDetail() {
                         num_colors: item.num_colors,
                         quantity: item.quantity,
                       })),
+                      lines: priced.lines,
                     });
+                    if (sent && priced.needsPrice) {
+                      toast.warning("No print price on file for this job, so Print is $0. Fill it in on the draft.");
+                    }
                   }}
                 >
                   <RefreshCw size={10} className="mr-1" /> Push Vendor PO to Money Slate
@@ -933,6 +943,11 @@ export default function OrderDetail() {
                   size="sm"
                   className="h-7 text-xs"
                   onClick={async () => {
+                    const priced = invoiceLines(orderItems);
+                    if (priced.problem) {
+                      toast.error(priced.problem);
+                      return;
+                    }
                     const seqNum = await getNextSequenceNumber("invoice");
                     if (seqNum === null) {
                       toast.error("Could not generate an invoice number. Try again.");
@@ -940,7 +955,7 @@ export default function OrderDetail() {
                     }
                     const invoiceNumber = seqNum.toString();
                     await update({ invoice_num: invoiceNumber, invoice_reviewed: false });
-                    await pushToMoneySlate({
+                    const sent = await pushToMoneySlate({
                       action: "create_invoice",
                       client_external_id: order.clients?.id || "",
                       client_po_number: order.client_po || "",
@@ -956,7 +971,11 @@ export default function OrderDetail() {
                         num_colors: item.num_colors,
                         quantity: item.quantity,
                       })),
+                      lines: priced.lines,
                     });
+                    if (sent && priced.needsPrice) {
+                      toast.warning("No print price on file for this job, so Print is $0. Fill it in on the draft.");
+                    }
                   }}
                 >
                   <RefreshCw size={10} className="mr-1" /> Push Invoice to Money Slate
