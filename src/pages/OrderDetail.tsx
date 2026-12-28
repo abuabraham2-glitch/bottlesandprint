@@ -61,19 +61,31 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { pushToMoneySlate, getNextSequenceNumber } from "@/lib/quickbooks";
+import { pushToMoneySlate, getNextSequenceNumber, getMoneySlateStatus } from "@/lib/quickbooks";
 import { invoiceLines, vendorPoLines } from "@/lib/moneySlateLines";
-import { ordersOnSameInvoice, ordersOnSamePo, stageEmailContact, todayPacific } from "@/lib/orderAccounting";
+import { docStatus, ordersOnSameInvoice, ordersOnSamePo, stageEmailContact, todayPacific } from "@/lib/orderAccounting";
 import { MoneySlateRow } from "@/components/orders/MoneySlateRow";
 import { toast } from "sonner";
-import { useState, useCallback, useRef, useMemo } from "react";
+import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { format, addWeeks } from "date-fns";
 import { jsPDF } from "jspdf";
 import { supabase } from "@/integrations/supabase/client";
 import { generateBolPdf } from "@/lib/generateBolPdf";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 // Inline editable field component
+/** Asks Money Slate whether a PO or invoice went out, when the page opens and when Abu comes back to it. */
+function useDocStatus(kind: "invoice" | "po", number: string | null | undefined) {
+  return useQuery({
+    queryKey: ["money_slate_status", kind, number],
+    queryFn: () => getMoneySlateStatus(kind, number!),
+    enabled: !!number,
+    staleTime: 0,
+    refetchOnWindowFocus: "always",
+    retry: false,
+  });
+}
+
 function EditableField({
   label,
   value,
@@ -164,6 +176,7 @@ export default function OrderDetail() {
   const [moveBackOpen, setMoveBackOpen] = useState(false);
   const [moveBackTarget, setMoveBackTarget] = useState("");
   const [shipConfirmOpen, setShipConfirmOpen] = useState(false);
+  const [sendConfirm, setSendConfirm] = useState<"wip" | "completed" | null>(null);
   const [shipDateEditing, setShipDateEditing] = useState(false);
   const [bolDialogOpen, setBolDialogOpen] = useState(false);
   const [bolCarrier, setBolCarrier] = useState("WILL CALL");
@@ -226,6 +239,45 @@ export default function OrderDetail() {
 
   const hasRelatedOrders = relatedOrders.length > 0;
 
+  const poQuery = useDocStatus("po", order?.vendor_po);
+  const invoiceQuery = useDocStatus("invoice", order?.invoice_num);
+  const poLive = poQuery.isError ? null : poQuery.data;
+  const invoiceLive = invoiceQuery.isError ? null : invoiceQuery.data;
+
+  // Copy "sent" and "paid" onto the order. This only ever turns them on, never off.
+  const syncingRef = useRef(false);
+  useEffect(() => {
+    if (!order || syncingRef.current) return;
+    const changes: { id: string; [field: string]: unknown }[] = [];
+    if (poLive?.sent && !order.vendor_po_reviewed) changes.push({ id: order.id, vendor_po_reviewed: true });
+    let nowPaid = false;
+    if (order.invoice_num && invoiceLive) {
+      // One invoice can cover several orders.
+      for (const o of ordersOnSameInvoice(order, relatedOrders)) {
+        const change: { id: string; [field: string]: unknown } = { id: o.id };
+        if (invoiceLive.sent && !o.invoice_reviewed) change.invoice_reviewed = true;
+        if (invoiceLive.paid && !o.paid) {
+          change.paid = true;
+          if (o.id === order.id) nowPaid = true;
+        }
+        if (Object.keys(change).length > 1) changes.push(change);
+      }
+    }
+    if (changes.length === 0) return;
+    syncingRef.current = true;
+    (async () => {
+      try {
+        for (const change of changes) await updateOrder.mutateAsync(change as any);
+        if (nowPaid) toast.success(`Invoice ${order.invoice_num} is paid in Money Slate, so this order is marked paid.`);
+      } catch (e) {
+        console.error("Could not save the Money Slate status:", e);
+      } finally {
+        syncingRef.current = false;
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order, relatedOrders, poLive, invoiceLive]);
+
   if (isLoading || !order) return <div className="p-8 text-muted-foreground">Loading...</div>;
 
   const stageIndex = STAGES.findIndex((s) => s.key === order.stage);
@@ -242,19 +294,18 @@ export default function OrderDetail() {
   };
 
   const moveStage = async (newStage: string, override: boolean = false) => {
-    // Guard: require vendor_po_reviewed before WIP
-    if (newStage === "wip" && !order.vendor_po_reviewed) {
-      toast.error("Vendor PO must be reviewed in Money Slate before moving to WIP.");
-      return;
-    }
-    // Guard: require invoice_reviewed before Completed
-    if (newStage === "completed" && !order.invoice_reviewed) {
-      toast.error(
-        order.invoice_num
-          ? "Invoice must be reviewed in Money Slate before moving to Completed."
-          : "Create the invoice and review it in Money Slate before moving to Completed.",
-      );
-      return;
+    const movingForward = STAGES.findIndex((s) => s.key === newStage) > stageIndex;
+    // Soft gates: the vendor PO goes out before WIP, the invoice before Completed.
+    if (movingForward && !override && (newStage === "wip" || newStage === "completed")) {
+      const [done, number, query] =
+        newStage === "wip"
+          ? ([order.vendor_po_reviewed, order.vendor_po, poQuery] as const)
+          : ([order.invoice_reviewed, order.invoice_num, invoiceQuery] as const);
+      // Ask again first, in case it was sent a moment ago.
+      if (!done && !(number && (await query.refetch()).data?.sent)) {
+        setSendConfirm(newStage);
+        return;
+      }
     }
     // Soft gate: payment not confirmed → open confirmation dialog
     // (Net 30 / rush orders for trusted clients can override)
@@ -268,7 +319,6 @@ export default function OrderDetail() {
     }
     await update(updates);
     // Moving an order back must not email the client again.
-    const movingForward = STAGES.findIndex((s) => s.key === newStage) > stageIndex;
     if (newStage === "completed" && movingForward) {
       const names = new Set(orderItems.length ? orderItems.map((i) => i.item_name) : [order.item_name]);
       for (const name of names) await updateCatalogLastRun(order.client_id, name);
@@ -426,10 +476,18 @@ export default function OrderDetail() {
       }
     });
 
-  // One invoice can cover several orders, so reviewing it counts for all of them.
-  const setInvoiceReviewed = async (reviewed: boolean) => {
-    for (const o of order.invoice_num ? invoiceGroup : [order]) {
-      await updateOrder.mutateAsync({ id: o.id, invoice_reviewed: reviewed } as any);
+  const confirmSentAnotherWay = async () => {
+    const stage = sendConfirm;
+    setSendConfirm(null);
+    if (stage === "wip") {
+      await update({ vendor_po_reviewed: true });
+      await moveStage("wip", true);
+    } else if (stage === "completed") {
+      // One invoice can cover several orders, so this counts for all of them.
+      for (const o of order.invoice_num ? invoiceGroup : [order]) {
+        await updateOrder.mutateAsync({ id: o.id, invoice_reviewed: true } as any);
+      }
+      await moveStage("completed", true);
     }
   };
 
@@ -624,16 +682,16 @@ export default function OrderDetail() {
       setPendingVendorPo(val);
       setVendorPoApplyOpen(true);
     } else {
-      await update({ vendor_po: val });
+      await update({ vendor_po: val, vendor_po_reviewed: false });
       toast.success("Vendor PO updated");
     }
   };
 
   const applyVendorPoToGroup = async (applyAll: boolean) => {
-    await update({ vendor_po: pendingVendorPo });
+    await update({ vendor_po: pendingVendorPo, vendor_po_reviewed: false });
     if (applyAll) {
       for (const ro of relatedOrders) {
-        await updateOrder.mutateAsync({ id: ro.id, vendor_po: pendingVendorPo } as any);
+        await updateOrder.mutateAsync({ id: ro.id, vendor_po: pendingVendorPo, vendor_po_reviewed: false } as any);
       }
       toast.success(`Vendor PO applied to ${relatedOrders.length + 1} orders`);
     } else {
@@ -934,7 +992,7 @@ export default function OrderDetail() {
             <MoneySlateRow
               kind="Vendor PO"
               number={order.vendor_po}
-              reviewed={!!order.vendor_po_reviewed}
+              status={docStatus(order.vendor_po, order.vendor_po_reviewed, poLive)}
               createLabel="Create Vendor PO"
               busy={creating === "po"}
               onCreate={createVendorPo}
@@ -951,7 +1009,7 @@ export default function OrderDetail() {
             <MoneySlateRow
               kind="Invoice"
               number={order.invoice_num}
-              reviewed={!!order.invoice_reviewed}
+              status={docStatus(order.invoice_num, order.invoice_reviewed, invoiceLive)}
               createLabel={invoiceGroup.length > 1 ? "Create Combined Invoice" : "Create Invoice"}
               busy={creating === "invoice"}
               onCreate={createInvoice}
@@ -979,25 +1037,6 @@ export default function OrderDetail() {
                 <Checkbox checked={(order as any).paid || false} onCheckedChange={(v) => update({ paid: !!v })} />
               </div>
             </div>
-            {/* Money Slate review checkboxes */}
-            {(order.invoice_num || order.invoice_reviewed) && (
-              <label className="flex items-center justify-between cursor-pointer">
-                <span className="text-muted-foreground">Invoice reviewed in Money Slate</span>
-                <Checkbox
-                  checked={(order as any).invoice_reviewed || false}
-                  onCheckedChange={(v) => setInvoiceReviewed(!!v)}
-                />
-              </label>
-            )}
-            {order.vendor_po && (
-              <label className="flex items-center justify-between cursor-pointer">
-                <span className="text-muted-foreground">Vendor PO reviewed in Money Slate</span>
-                <Checkbox
-                  checked={(order as any).vendor_po_reviewed || false}
-                  onCheckedChange={(v) => update({ vendor_po_reviewed: !!v })}
-                />
-              </label>
-            )}
           </div>
         </div>
         <div className="bg-card rounded-lg border p-5">
@@ -1331,6 +1370,35 @@ export default function OrderDetail() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* The PO or invoice has not been sent from Money Slate */}
+      <AlertDialog open={sendConfirm !== null} onOpenChange={(isOpen) => !isOpen && setSendConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {sendConfirm === "wip"
+                ? order.vendor_po
+                  ? `Vendor PO ${order.vendor_po} not sent`
+                  : "No vendor PO yet"
+                : order.invoice_num
+                  ? `Invoice ${order.invoice_num} not sent`
+                  : "No invoice yet"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {sendConfirm === "wip"
+                ? "Money Slate has no record of sending this order's PO to the vendor."
+                : "Money Slate has no record of sending this order's invoice. Moving to Completed emails the client that the invoice was sent."}
+              <br />
+              <br />
+              Cancel to send it from Money Slate first. Continue only if you already sent it another way.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmSentAnotherWay}>I sent it another way</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Ship Confirmation Dialog */}
       <AlertDialog open={shipConfirmOpen} onOpenChange={setShipConfirmOpen}>

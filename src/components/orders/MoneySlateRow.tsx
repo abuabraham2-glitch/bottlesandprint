@@ -10,30 +10,30 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { docStatus } from "@/lib/orderAccounting";
+import type { DocStatus } from "@/lib/orderAccounting";
 
-/** One line: whether the invoice or PO exists in Money Slate, and the one button that creates it. */
+/** One line: where the invoice or PO stands, and the one button that creates it. */
 export function MoneySlateRow({
   kind,
   number,
-  reviewed,
+  status,
   createLabel,
   busy,
   onCreate,
 }: {
   kind: "Invoice" | "Vendor PO";
   number: string | null;
-  reviewed: boolean;
+  status: DocStatus;
   createLabel: string;
   busy: boolean;
   onCreate: () => void;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const color = !number ? "text-muted-foreground" : reviewed ? "text-green-600" : "text-amber-600";
+  const color = { none: "text-muted-foreground", waiting: "text-amber-600", done: "text-green-600" }[status.tone];
 
   return (
     <div className="flex justify-between items-center gap-2">
-      <span className={`text-xs font-semibold whitespace-nowrap ${color}`}>{docStatus(number, reviewed)}</span>
+      <span className={`text-xs font-semibold whitespace-nowrap ${color}`}>{status.text}</span>
       <Button
         variant={number ? "ghost" : "outline"}
         size="sm"

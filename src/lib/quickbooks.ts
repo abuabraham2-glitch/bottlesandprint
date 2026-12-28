@@ -102,6 +102,32 @@ export async function pushClientToMoneySlate(client: {
   return ok;
 }
 
+export interface MoneySlateStatus {
+  /** false = Money Slate has nothing with this number */
+  found: boolean;
+  sent: boolean;
+  /** when Money Slate emailed it, or null if it was marked sent by hand */
+  sentAt: string | null;
+  paid: boolean;
+}
+
+/** Asks Money Slate about one invoice or vendor PO. Throws when Money Slate cannot be reached. */
+export async function getMoneySlateStatus(kind: "invoice" | "po", number: string): Promise<MoneySlateStatus> {
+  const url = new URL("/api/invoice-status", MONEYSLATE_URL);
+  url.searchParams.set(kind === "invoice" ? "invoice_number" : "po_number", number);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(url, { headers: { "X-API-Key": MONEYSLATE_API_KEY }, signal: controller.signal });
+    if (res.status === 404) return { found: false, sent: false, sentAt: null, paid: false };
+    const json = await res.json();
+    if (!res.ok || !json?.success) throw new Error(json?.error || `Money Slate answered ${res.status}`);
+    return { found: true, sent: !!json.sent, sentAt: json.date_sent || null, paid: !!json.paid };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export function buildOrderDescription(order: {
   item_name: string;
   bottle_size?: string | null;

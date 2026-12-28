@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   updates: [] as any[],
   push: vi.fn(),
   seq: vi.fn(),
+  status: vi.fn(),
   email: vi.fn(),
   lastRun: vi.fn(),
   toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), warning: vi.fn() }),
@@ -26,7 +27,7 @@ vi.mock("@/integrations/supabase/client", () => ({
     }),
   },
 }));
-vi.mock("@/lib/quickbooks", () => ({ pushToMoneySlate: h.push, getNextSequenceNumber: h.seq }));
+vi.mock("@/lib/quickbooks", () => ({ pushToMoneySlate: h.push, getNextSequenceNumber: h.seq, getMoneySlateStatus: h.status }));
 vi.mock("@/lib/emailData", () => ({
   sendStageEmail: h.email,
   getCompletedStageEmail: (name: string) => ({ subject: "Complete", body: name }),
@@ -74,6 +75,7 @@ const open = (id = "o1") =>
       </MemoryRouter>
     </QueryClientProvider>,
   );
+const live = (over: any = {}) => ({ found: true, sent: false, sentAt: null, paid: false, ...over });
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
 beforeEach(() => {
@@ -84,6 +86,7 @@ beforeEach(() => {
   h.push.mockResolvedValue(true);
   h.seq.mockResolvedValue(1379);
   h.email.mockResolvedValue(undefined);
+  h.status.mockResolvedValue(live());
   vi.spyOn(console, "error").mockImplementation(() => {});
   Element.prototype.scrollIntoView = vi.fn(); // the test browser has no scrolling, and the dropdown needs it
 });
@@ -120,8 +123,8 @@ describe("one button for the invoice and the vendor PO", () => {
   it("asks before making a second one", async () => {
     h.orders = [order({ invoice_num: "1378", invoiced: true, vendor_po: "1389", vendor_po_reviewed: true })];
     open();
-    expect(screen.getByText("Needs review")).toBeInTheDocument();
-    expect(screen.getByText("Reviewed")).toBeInTheDocument();
+    expect(await screen.findByText("Not sent yet")).toBeInTheDocument();
+    expect(screen.getByText("Marked done")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Create again" })[0]);
     expect(screen.getByText("Vendor PO 1389 already exists")).toBeInTheDocument();
     expect(h.push).not.toHaveBeenCalled();
@@ -159,25 +162,94 @@ describe("orders that share a client PO", () => {
     expect(h.push).not.toHaveBeenCalled();
   });
 
-  it("can be reviewed once for all of them, then completed", async () => {
+  it("are all updated when their one invoice is sent and paid", async () => {
     h.orders[0].invoice_num = h.orders[1].invoice_num = "1379";
-    const view = open();
-    fireEvent.click(screen.getByLabelText("Invoice reviewed in Money Slate"));
-    await waitFor(() => expect(h.updates).toHaveLength(2));
-    expect(h.updates).toEqual([{ id: "o1", invoice_reviewed: true }, { id: "o2", invoice_reviewed: true }]);
-    view.unmount();
-    h.updates = [];
-    h.orders[0].invoice_reviewed = true;
+    h.status.mockResolvedValue(live({ sent: true, paid: true }));
     open();
-    fireEvent.click(button("Mark Completed"));
-    await waitFor(() => expect(h.updates).toEqual([{ id: "o1", stage: "completed" }]));
+    await waitFor(() => expect(h.updates).toHaveLength(2));
+    expect(h.updates).toEqual([
+      { id: "o1", invoice_reviewed: true, paid: true },
+      { id: "o2", invoice_reviewed: true, paid: true },
+    ]);
   });
 
-  it("never bills an order that was reviewed without a number", () => {
+  it("never bills an order that was handled outside the app", () => {
     const a = order() as any;
     expect(ordersOnSameInvoice(a, [order({ id: "o9", invoice_reviewed: true }) as any])).toEqual([a]);
     expect(ordersOnSamePo(order({ client_po: null }) as any, h.orders)).toEqual([]);
-    expect(docStatus(null, true)).toBe("Reviewed, no number");
+  });
+});
+
+describe("sent status from Money Slate", () => {
+  it("has no review boxes, shows the California date it was sent, and saves it on the order", async () => {
+    h.orders = [order({ vendor_po: "1390", invoice_num: "1379" })];
+    h.status.mockImplementation(async (kind: string) =>
+      kind === "po" ? live({ sent: true, sentAt: "2026-12-28T05:00:00Z" }) : live(),
+    );
+    open();
+    expect(await screen.findByText("Sent 12/27")).toBeInTheDocument(); // 9pm on Dec 27 in California
+    expect(screen.getByText("Not sent yet")).toBeInTheDocument();
+    expect(screen.queryByText(/reviewed in Money Slate/)).toBeNull();
+    expect(h.status.mock.calls).toEqual([["po", "1390"], ["invoice", "1379"]]);
+    await waitFor(() => expect(h.updates).toEqual([{ id: "o1", vendor_po_reviewed: true }]));
+  });
+
+  it("does not ask when there is nothing to ask about", () => {
+    open();
+    expect(h.status).not.toHaveBeenCalled();
+  });
+
+  it("asks again at the moment of moving, so a PO sent a second ago goes straight through", async () => {
+    h.orders = [order({ stage: "preflight", vendor_po: "1390" })];
+    open();
+    await screen.findByText("Not sent yet");
+    h.status.mockResolvedValue(live({ sent: true }));
+    fireEvent.click(button("Move to WIP"));
+    await waitFor(() => expect(h.updates.some((u) => u.stage === "wip")).toBe(true));
+    expect(screen.queryByText("Vendor PO 1390 not sent")).toBeNull();
+  });
+
+  it("stops an unsent PO, and Cancel changes nothing", async () => {
+    h.orders = [order({ stage: "preflight", vendor_po: "1390" })];
+    open();
+    fireEvent.click(button("Move to WIP"));
+    expect(await screen.findByText("Vendor PO 1390 not sent")).toBeInTheDocument();
+    fireEvent.click(button("Cancel"));
+    expect(h.updates).toEqual([]);
+  });
+
+  it("never leaves an order stuck: sent another way, no invoice, or Money Slate down", async () => {
+    h.orders = [order()];
+    const view = open();
+    fireEvent.click(button("Mark Completed"));
+    expect(await screen.findByText("No invoice yet")).toBeInTheDocument();
+    fireEvent.click(button("I sent it another way"));
+    await waitFor(() => expect(h.updates).toEqual([{ id: "o1", invoice_reviewed: true }, { id: "o1", stage: "completed" }]));
+    view.unmount();
+    h.updates = [];
+    h.status.mockRejectedValue(new Error("down"));
+    h.orders = [order({ stage: "preflight", vendor_po: "1390" })];
+    open();
+    expect(await screen.findByText("Could not check Money Slate")).toBeInTheDocument();
+    fireEvent.click(button("Move to WIP"));
+    fireEvent.click(await screen.findByRole("button", { name: "I sent it another way" }));
+    await waitFor(() => expect(h.updates.map((u) => u.stage ?? u.vendor_po_reviewed)).toEqual([true, "wip"]));
+  });
+
+  it("never turns sent or paid back off", async () => {
+    h.orders = [order({ vendor_po: "1", vendor_po_reviewed: true, invoice_num: "2", invoice_reviewed: true, paid: true })];
+    open();
+    await waitFor(() => expect(h.status).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(h.updates).toEqual([]);
+  });
+
+  it("uses plain words for every case", () => {
+    expect(docStatus(null, false, undefined).text).toBe("Not created yet");
+    expect(docStatus(null, true, undefined).text).toBe("Handled outside the app");
+    expect(docStatus("1", false, undefined).text).toBe("Checking…");
+    expect(docStatus("1", false, live({ found: false })).text).toBe("Not found in Money Slate");
+    expect(docStatus("1", false, live({ sent: true })).text).toBe("Sent");
   });
 });
 

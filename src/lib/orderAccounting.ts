@@ -1,5 +1,6 @@
 // Small rules for the PO & Invoice section and the stage emails on the order page.
 import type { Order } from "@/lib/data";
+import type { MoneySlateStatus } from "@/lib/quickbooks";
 
 /** Today's date in California as YYYY-MM-DD. toISOString() would give tomorrow's date from 4pm Pacific. */
 export function todayPacific(): string {
@@ -17,7 +18,7 @@ export function ordersOnSamePo(order: Order, all: Order[]): Order[] {
 /**
  * Orders that share a client PO are billed together on ONE invoice.
  * Returns this order plus the related ones in the same position: not invoiced yet, or already on the same invoice.
- * An order reviewed without a number was invoiced outside the app, so it is never billed again here.
+ * An order marked done without a number was invoiced outside the app, so it is never billed again here.
  */
 export function ordersOnSameInvoice(order: Order, related: Order[]): Order[] {
   return [
@@ -28,10 +29,32 @@ export function ordersOnSameInvoice(order: Order, related: Order[]): Order[] {
   ];
 }
 
-/** What is actually true about an invoice or PO, based on whether it has a number. */
-export function docStatus(number: string | null | undefined, reviewed: boolean | null | undefined): string {
-  if (!number) return reviewed ? "Reviewed, no number" : "Not created yet";
-  return reviewed ? "Reviewed" : "Needs review";
+export interface DocStatus {
+  text: string;
+  tone: "none" | "waiting" | "done";
+}
+
+/**
+ * What to show for an invoice or vendor PO.
+ * done = the order's own yes/no (columns invoice_reviewed and vendor_po_reviewed, names kept from the old checkboxes).
+ * live = what Money Slate says. undefined = still asking, null = could not be reached.
+ */
+export function docStatus(
+  number: string | null | undefined,
+  done: boolean | null | undefined,
+  live: MoneySlateStatus | null | undefined,
+): DocStatus {
+  if (!number) return done ? { text: "Handled outside the app", tone: "done" } : { text: "Not created yet", tone: "none" };
+  if (live?.sent) {
+    const day = live.sentAt
+      ? new Date(live.sentAt).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", month: "numeric", day: "numeric" })
+      : "";
+    return { text: day ? `Sent ${day}` : "Sent", tone: "done" };
+  }
+  if (done) return { text: "Marked done", tone: "done" };
+  if (live === undefined) return { text: "Checking…", tone: "none" };
+  if (live === null) return { text: "Could not check Money Slate", tone: "waiting" };
+  return { text: live.found ? "Not sent yet" : "Not found in Money Slate", tone: "waiting" };
 }
 
 export interface EmailableClient {
