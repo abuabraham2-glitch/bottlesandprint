@@ -13,6 +13,7 @@ import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import AddressFields from "@/components/AddressFields";
 import { pushClientToMoneySlate } from "@/lib/quickbooks";
+import { findSimilarClients } from "@/lib/clientMatch";
 import { supabase } from "@/integrations/supabase/client";
 
 export default function Clients() {
@@ -374,6 +375,7 @@ export function ClientForm({ onSuccess, initialData }: { onSuccess: () => void; 
   const createClient = useCreateClient();
   const updateClient = useUpdateClient();
   const isEdit = !!initialData;
+  const { data: existingClients = [] } = useClients(true);
   const [form, setForm] = useState({
     company: initialData?.company || "",
     contact_name: initialData?.contact_name || "",
@@ -395,6 +397,9 @@ export function ClientForm({ onSuccess, initialData }: { onSuccess: () => void; 
     ap_phone: initialData?.ap_phone || "",
     form_signed: initialData?.form_signed || false,
   });
+
+  // Existing clients (active and archived) that look like the one being added
+  const similarClients = isEdit ? [] : findSimilarClients(form, existingClients as any[]);
 
   // Document upload state
   const [docFile, setDocFile] = useState<File | null>(null);
@@ -593,6 +598,17 @@ export function ClientForm({ onSuccess, initialData }: { onSuccess: () => void; 
         )}
 
         <div><Label>Company *</Label><Input value={form.company} onChange={e => updateField("company", e.target.value)} required /></div>
+        {similarClients.length > 0 && (
+          <div role="alert" className="rounded-lg border border-amber-500/60 bg-amber-50 dark:bg-amber-950/20 p-3 text-sm space-y-1.5">
+            <p className="font-medium">You may already have this client:</p>
+            {similarClients.slice(0, 5).map(c => (
+              <div key={c.id} className="flex items-center justify-between gap-3">
+                <span>{c.company} <span className="text-muted-foreground">({c.archived ? "Archived" : "Active"})</span></span>
+                <a href={`/clients/${c.id}`} target="_blank" rel="noreferrer" className="underline shrink-0">Open</a>
+              </div>
+            ))}
+          </div>
+        )}
 
         <AddressFields
           label="Mailing Address"
@@ -650,7 +666,7 @@ export function ClientForm({ onSuccess, initialData }: { onSuccess: () => void; 
           <span className="text-sm">Form Signed</span>
         </label>
         <Button type="submit" disabled={createClient.isPending || updateClient.isPending} className="w-full">
-          {isEdit ? "Save Changes" : (createClient.isPending ? "Creating..." : "Add Client")}
+          {isEdit ? "Save Changes" : (createClient.isPending ? "Creating..." : similarClients.length > 0 ? "Add Anyway (may be a duplicate)" : "Add Client")}
         </Button>
       </form>
 
