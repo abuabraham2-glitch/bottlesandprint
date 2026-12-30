@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Phone, PhoneOff, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Device, Call } from "@twilio/voice-sdk";
+import { supabase } from "@/integrations/supabase/client";
 
 type CallState = "ready" | "connecting" | "live" | "ended";
 
@@ -15,7 +16,6 @@ interface OutboundCallModalProps {
   prefillName?: string;
 }
 
-const TOKEN_ENDPOINT = "https://bottlesandprint.app.n8n.cloud/webhook/twilio-token";
 
 export function OutboundCallModal({ open, onOpenChange, prefillNumber = "", prefillName = "" }: OutboundCallModalProps) {
   const [phoneNumber, setPhoneNumber] = useState(prefillNumber);
@@ -87,14 +87,9 @@ export function OutboundCallModal({ open, onOpenChange, prefillNumber = "", pref
 
     try {
       // Fetch token
-      const tokenRes = await fetch(TOKEN_ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      if (!tokenRes.ok) throw new Error("Failed to get token");
-      const tokenData = await tokenRes.json();
-      const token = tokenData.token || tokenData;
+      const { data: tokenData, error: tokenError } = await supabase.functions.invoke("twilio-token", { body: {} });
+      if (tokenError || !tokenData?.token) throw new Error("Failed to get token");
+      const token = tokenData.token;
 
       // Initialize device
       const device = new Device(typeof token === "string" ? token : JSON.stringify(token), {
