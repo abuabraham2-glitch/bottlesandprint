@@ -684,6 +684,16 @@ export function ThreadView({
                               {inbound ? `${extractFirstName(msg.from_name, msg.from_email)} wrote` : "You wrote"}
                             </span>
                             <span className="flex-1 min-w-0 truncate text-muted-foreground">{messageGist(msg)}</span>
+                            {msgAtts.length > 0 && (
+                              <span
+                                title={msgAtts.map((att: any) => att.name || "Attachment").join(", ")}
+                                aria-label={`${msgAtts.length} ${msgAtts.length === 1 ? "attachment" : "attachments"}`}
+                                className="inline-flex items-center gap-1 shrink-0 text-xs font-semibold text-primary"
+                              >
+                                <Paperclip size={15} />
+                                {msgAtts.length}
+                              </span>
+                            )}
                             <span className="text-xs shrink-0 text-muted-foreground">{format(new Date(time), "MMM d")}</span>
                           </button>
                           {expandedRows[msg.id] && (
