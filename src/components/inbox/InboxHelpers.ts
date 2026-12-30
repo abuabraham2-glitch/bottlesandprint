@@ -90,6 +90,23 @@ export function parseAttachments(att: any): any[] {
   return [];
 }
 
+/** Every file in a conversation, newest message first. Deleted and spam-status messages are skipped, and the same file sent twice counts once. */
+export function threadAttachments(rows: any[]): any[] {
+  const time = (r: any) => new Date(r.original_sent_at || r.created_at || 0).getTime();
+  const seen = new Set<string>();
+  return rows
+    .filter((r) => r.status !== "deleted" && r.status !== "spam")
+    .sort((a, b) => time(b) - time(a))
+    .flatMap((r) => parseAttachments(r.attachments))
+    .filter((att) => {
+      if (!att.name || !att.size) return true;
+      const key = `${att.name}|${att.size}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
+
 /** Link props for an attachment. Gmail files are fetched through the protected function on click. */
 export function attachmentLinkProps(att: any): { href: string; onClick?: (ev: { preventDefault(): void }) => void } {
   if (att.gmail_id && att.attachmentId) {

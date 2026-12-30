@@ -54,6 +54,7 @@ import {
   formatTime,
   formatAge,
   parseAttachments,
+  threadAttachments,
   stripN8nFooter,
   SIGNATURE,
 } from "@/components/inbox/InboxHelpers";
@@ -1302,6 +1303,10 @@ export default function Inbox() {
             const threadCount = email.thread_id ? threadCountMap.get(email.thread_id) || 1 : 1;
             const threadSiblings = email.thread_id ? threadEmailsMap.get(email.thread_id) || [email] : [email];
             const anyUnread = threadSiblings.some((e) => e.is_read === false && isInboundMessage(e));
+            const fileCount =
+              mainTab === "spam"
+                ? parseAttachments(email.attachments).length
+                : threadAttachments(threadSiblings).length;
             const { auto, shown, waitHours, flagTitle, bucket, followUp } = getRowFlag(email);
             const showThreadBadge = mainTab !== "spam" && threadCount > 1;
             const showSnippets =
@@ -1364,16 +1369,12 @@ export default function Inbox() {
                       </span>
                       {typeof (email as any).html_body === "string" &&
                         (email as any).html_body.includes("cid:") &&
-                        parseAttachments(email.attachments).length === 0 && (
+                        fileCount === 0 && (
                           <span className="text-[10px] font-sans font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground shrink-0 whitespace-nowrap">
                             📎 image in Gmail
                           </span>
                         )}
-                      {parseAttachments(email.attachments).length > 0 && (
-                        <span className="text-[10px] font-sans font-medium px-2 py-0.5 rounded-full bg-muted text-muted-foreground shrink-0 whitespace-nowrap">
-                          📎 Attachment
-                        </span>
-                      )}
+
                     </div>
                     {showSnippets && (
                       <div className="mt-1.5 space-y-0.5">
@@ -1416,6 +1417,13 @@ export default function Inbox() {
                     >
                       <ShieldOff size={10} /> Not Spam
                     </Button>
+                  )}
+                  {/* Attachment tag: counts files across the whole conversation */}
+                  {fileCount > 0 && (
+                    <span className="inline-flex items-center gap-1 text-xs font-sans font-semibold px-2.5 py-1 rounded-md bg-primary/10 text-primary border border-primary/40 shrink-0 whitespace-nowrap">
+                      <Paperclip size={14} />
+                      {fileCount} {fileCount === 1 ? "file" : "files"}
+                    </span>
                   )}
                   {/* Right-side stack: msgs badge on top, timestamp below */}
                   <div className="flex flex-col items-end gap-1 shrink-0">

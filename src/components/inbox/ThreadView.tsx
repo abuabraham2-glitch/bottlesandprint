@@ -39,6 +39,7 @@ import {
   formatEmailBodyAsHtml,
   formatTimeFull,
   parseAttachments,
+  threadAttachments,
   attachmentLinkProps,
 } from "./InboxHelpers";
 import { format, parseISO } from "date-fns";
@@ -169,7 +170,7 @@ export function ThreadView({
   const isViewingOlderMessage =
     !!originalEmailIdRef.current && originalEmailIdRef.current !== email.id && threadCount > 1;
 
-  const atts = parseAttachments(email.attachments);
+  const atts = threadAttachments(threadMessages.length > 0 ? threadMessages : [email]);
   const hasDraft = !!email.draft_response;
   const isResolved = email.status === "resolved" || email.status === "approved_sent";
   const isMultiMessageThread = threadCount >= 2;
@@ -523,6 +524,39 @@ export function ThreadView({
                 </Button>
               )}
             </div>
+          </div>
+        )}
+
+        {/* ATTACHMENTS (PINNED TOP): every file in the conversation, newest first */}
+        {atts.length > 0 && (
+          <div className="px-5 py-2.5 border-b flex items-center gap-2 flex-wrap shrink-0">
+            <span className="inline-flex items-center gap-1.5 text-sm font-sans font-semibold text-foreground">
+              <Paperclip size={15} />
+              {atts.length} {atts.length === 1 ? "attachment" : "attachments"}
+            </span>
+            {visibleAtts.map((att: any, i: number) => (
+              <a
+                key={`${att.gmail_id || ""}-${att.name || ""}-${i}`}
+                {...attachmentLinkProps(att)}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={att.name || "Attachment"}
+                className="inline-flex items-center gap-1.5 max-w-full px-3 py-1.5 rounded-md bg-primary/10 hover:bg-primary/20 border border-primary/40 text-primary text-xs font-sans font-semibold transition-colors"
+              >
+                <FileText size={15} className="shrink-0" />
+                <span className="truncate max-w-[220px]">{att.name || "Attachment"}</span>
+                <ExternalLink size={13} className="shrink-0" />
+              </a>
+            ))}
+            {hiddenCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAllAttachments(true)}
+                className="text-xs font-sans font-semibold text-primary hover:underline px-1"
+              >
+                Show {hiddenCount} more
+              </button>
+            )}
           </div>
         )}
 
