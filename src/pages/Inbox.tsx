@@ -68,6 +68,7 @@ import { differenceInCalendarDays, format, parseISO } from "date-fns";
 import { getThreadReminder, isReminderDormant, setThreadReminder } from "@/lib/reminders";
 import { locateThread } from "@/lib/emailLocation";
 import { useLocation, useNavigate } from "react-router-dom";
+import { callN8n } from "@/lib/n8n";
 import {
   getContributorCount,
   getShownContributorMessages,
@@ -596,18 +597,12 @@ export default function Inbox() {
         payload.gmail_id = composeEmailRef?.gmail_id;
         payload.email_id = composeEmailRef?.id;
       }
-      const WEBHOOK_URL = "https://bottlesandprint.app.n8n.cloud/webhook/email-actions";
       const action = isNewEmail ? "send_new" : "send_email";
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 30000);
       let response: Response;
       try {
-        response = await fetch(WEBHOOK_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action, ...payload }),
-          signal: controller.signal,
-        });
+        response = await callN8n("email-actions", { action, ...payload }, controller.signal);
       } catch (err: any) {
         if (err?.name === "AbortError") {
           throw new Error("Send not confirmed — check Gmail Sent before retrying");
@@ -753,18 +748,13 @@ export default function Inbox() {
   const deleteEmails = async (ids: Set<string> | string[]) => {
     const idArray = Array.from(ids);
     if (idArray.length === 0) return;
-    const WEBHOOK_URL = "https://bottlesandprint.app.n8n.cloud/webhook/email-actions";
     const now = new Date().toISOString();
     const results = await Promise.allSettled(
       idArray.map(async (id) => {
         const email = allEmails.find((row) => row.id === id);
         const payload = { action: "delete", gmail_id: email?.gmail_id || "", email_id: id };
-        console.log("[Delete] Request:", { url: WEBHOOK_URL, method: "POST", payload });
-        const res = await fetch(WEBHOOK_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
+        console.log("[Delete] Request:", { payload });
+        const res = await callN8n("email-actions", payload);
         const responseBody = await res.text();
         console.log("[Delete] Response:", { status: res.status, body: responseBody, emailId: id });
         if (!res.ok) throw new Error(`Delete webhook failed for ${id} (${res.status})`);

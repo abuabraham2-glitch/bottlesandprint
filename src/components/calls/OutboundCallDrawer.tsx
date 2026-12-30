@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Phone, Mail, Loader2, Plus, X, ListChecks, Check, CheckCircle, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
+import { callN8n } from "@/lib/n8n";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 
 interface OutboundCallDrawerProps {
@@ -75,20 +76,16 @@ export function OutboundCallDrawer({ call, open, onClose }: OutboundCallDrawerPr
   const handleCreateDraft = async () => {
     setCreatingDraft(true);
     try {
-      const res = await fetch("https://bottlesandprint.app.n8n.cloud/webhook/generate-call-quote", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          caller_name: call.caller_name,
-          company_name: call.company_name,
-          email: call.email,
-          call_reason: call.summary,
-          quote_details: call.quote_details,
-          summary: call.summary,
-          call_id: call.id,
-          has_quote_request: call.has_quote_request ?? false,
-          action_items: JSON.stringify(call.action_items ?? []),
-        }),
+      const res = await callN8n("generate-call-quote", {
+        caller_name: call.caller_name,
+        company_name: call.company_name,
+        email: call.email,
+        call_reason: call.summary,
+        quote_details: call.quote_details,
+        summary: call.summary,
+        call_id: call.id,
+        has_quote_request: call.has_quote_request ?? false,
+        action_items: JSON.stringify(call.action_items ?? []),
       });
       if (!res.ok) throw new Error("Webhook failed");
       toast.success("Draft created — check your inbox.");

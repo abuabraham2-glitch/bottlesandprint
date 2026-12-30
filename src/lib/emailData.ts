@@ -2,7 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 
-const WEBHOOK_URL = "https://bottlesandprint.app.n8n.cloud/webhook/email-actions";
+import { callN8n } from "@/lib/n8n";
 
 export interface Email {
   id: string;
@@ -307,12 +307,7 @@ export async function sendEmailViaWebhook(params: {
   const timeoutId = setTimeout(() => controller.abort(), 30000);
   let response: Response;
   try {
-    response = await fetch(WEBHOOK_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
+    response = await callN8n("email-actions", body, controller.signal);
   } catch (err: any) {
     if (err?.name === "AbortError") {
       throw new Error("Send not confirmed — check Gmail Sent before retrying");

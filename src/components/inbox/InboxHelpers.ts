@@ -1,5 +1,6 @@
 import { format, formatDistanceToNow, isToday } from "date-fns";
 import { Email } from "@/lib/emailData";
+import { openGmailAttachment } from "@/lib/n8n";
 
 export const CATEGORY_COLORS: Record<string, string> = {
   SALES: "bg-blue-100 text-blue-700",
@@ -89,14 +90,14 @@ export function parseAttachments(att: any): any[] {
   return [];
 }
 
-export function getAttachmentUrl(att: any): string {
-  // Build download URL from gmail_id + attachmentId when available
+/** Link props for an attachment. Gmail files are fetched through the protected function on click. */
+export function attachmentLinkProps(att: any): { href: string; onClick?: (ev: { preventDefault(): void }) => void } {
   if (att.gmail_id && att.attachmentId) {
-    return `https://bottlesandprint.app.n8n.cloud/webhook/download-attachment?messageId=${encodeURIComponent(att.gmail_id)}&attachmentId=${encodeURIComponent(att.attachmentId)}&mimeType=${encodeURIComponent(att.mimeType || "application/octet-stream")}&filename=${encodeURIComponent(att.name || "attachment")}`;
+    return { href: "#", onClick: (ev) => { ev.preventDefault(); void openGmailAttachment(att); } };
   }
-  if (att.url) return att.url;
-  if (att.driveId) return `https://drive.google.com/file/d/${att.driveId}/view`;
-  return "#";
+  if (att.url) return { href: att.url };
+  if (att.driveId) return { href: `https://drive.google.com/file/d/${att.driveId}/view` };
+  return { href: "#" };
 }
 
 export function parseMultiTopicCount(mta: string | null | undefined): number | null {

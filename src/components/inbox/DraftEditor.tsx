@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Send, Archive, Trash2, Paperclip, ExternalLink, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import { setThreadReminder } from "@/lib/reminders";
+import { callN8n } from "@/lib/n8n";
 import { promptRemindAfterSend } from "./RemindAfterSend";
 import { AttachmentPicker, AttachedFile } from "@/components/AttachmentPicker";
 import { FormattingToolbar } from "@/components/FormattingToolbar";
@@ -21,7 +22,7 @@ import {
   stripN8nFooter,
   formatEmailBodyAsHtml,
   parseAttachments,
-  getAttachmentUrl,
+  attachmentLinkProps,
   getReplyAllCc,
 } from "./InboxHelpers";
 
@@ -244,20 +245,15 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
         ? new Date(mostRecentCreatedAt).toISOString().slice(0, 10)
         : new Date().toISOString().slice(0, 10);
 
-      const res = await fetch("https://bottlesandprint.app.n8n.cloud/webhook/regenerate-draft", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email_id: email.id,
-          category: email.category || "",
-          from_email: email.from_email || "",
-          from_name: email.from_name || "",
-          subject: email.subject || "",
-          body: bodyForWebhook,
-          email_date: emailDate,
-        }),
-        signal: controller.signal,
-      });
+      const res = await callN8n("regenerate-draft", {
+        email_id: email.id,
+        category: email.category || "",
+        from_email: email.from_email || "",
+        from_name: email.from_name || "",
+        subject: email.subject || "",
+        body: bodyForWebhook,
+        email_date: emailDate,
+      }, controller.signal);
       clearTimeout(timeoutId);
       if (!res.ok) throw new Error("not ok");
       // Wait 3s for n8n workflow to write the new draft to Supabase
@@ -351,11 +347,11 @@ export function DraftEditor({ email, onClose, onNavigateToEmail }: DraftEditorPr
                   <span className="text-xs font-medium text-muted-foreground font-sans block mb-1">📎 Attachments</span>
                   <div className="flex flex-wrap gap-1.5">
                     {atts.map((att: any, i: number) => {
-                      const url = getAttachmentUrl(att);
+
                       return (
                         <a
                           key={i}
-                          href={url}
+                          {...attachmentLinkProps(att)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-muted/50 border text-[11px] font-sans hover:bg-muted"

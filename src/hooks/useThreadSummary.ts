@@ -3,7 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { stripN8nFooter } from "@/components/inbox/InboxHelpers";
 import { format } from "date-fns";
 
-const WEBHOOK_URL = "https://bottlesandprint.app.n8n.cloud/webhook/thread-summary";
+import { callN8n } from "@/lib/n8n";
 
 function stripHtml(html: string): string {
   return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
@@ -32,11 +32,7 @@ export function useThreadSummary(threadId: string | null | undefined, enabled: b
         };
       });
 
-      const res = await fetch(WEBHOOK_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages }),
-      });
+      const res = await callN8n("thread-summary", { messages });
       if (!res.ok) throw new Error("Failed to fetch thread summary");
       const json = await res.json();
       return (json?.summary as string) || "";

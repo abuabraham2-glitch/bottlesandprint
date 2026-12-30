@@ -39,7 +39,7 @@ import {
   formatEmailBodyAsHtml,
   formatTimeFull,
   parseAttachments,
-  getAttachmentUrl,
+  attachmentLinkProps,
 } from "./InboxHelpers";
 import { format, parseISO } from "date-fns";
 import { RemindMeMenu } from "./RemindMeMenu";
@@ -325,11 +325,11 @@ export function ThreadView({
                   <Paperclip size={11} /> Attachments
                 </span>
                 {msgAtts.map((att: any, i: number) => {
-                  const url = getAttachmentUrl(att);
+
                   return (
                     <a
                       key={i}
-                      href={url}
+                      {...attachmentLinkProps(att)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-muted/60 hover:bg-muted border text-[11px] font-sans text-foreground max-w-[140px] truncate transition-colors"
@@ -660,7 +660,7 @@ export function ThreadView({
                                   {msgAtts.map((att: any, i: number) => (
                                     <a
                                       key={i}
-                                      href={getAttachmentUrl(att)}
+                                      {...attachmentLinkProps(att)}
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-muted/60 hover:bg-muted border text-[11px] font-sans text-foreground max-w-[140px] truncate transition-colors"

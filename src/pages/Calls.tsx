@@ -17,6 +17,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { RelatedEmails } from "@/components/calls/RelatedEmails";
 import { OutboundCallDrawer } from "@/components/calls/OutboundCallDrawer";
+import { callN8n } from "@/lib/n8n";
 
 type MainTab = "inbound" | "outbound" | "resolved";
 
@@ -117,11 +118,7 @@ export default function Calls() {
   const handleCreateDraft = async (call: Call, wantsQuote: boolean) => {
     setCreatingDraft(wantsQuote ? "quote" : "email");
     try {
-      const res = await fetch("https://bottlesandprint.app.n8n.cloud/webhook/generate-call-quote", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(buildCallDraftPayload(call, wantsQuote)),
-      });
+      const res = await callN8n("generate-call-quote", buildCallDraftPayload(call, wantsQuote));
       if (!res.ok) throw new Error("Webhook failed");
       queryClient.invalidateQueries({ queryKey: ["calls"] });
       queryClient.invalidateQueries({ queryKey: ["call_open_draft", call.id] });

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Loader2, Upload, X, FileText, CheckCircle2, AlertCircle } from "lucide-react";
 import QuoteCalculator from "@/components/quote/QuoteCalculator";
+import { callN8n } from "@/lib/n8n";
 
 const ACCEPTED_TYPES = ".pdf,.jpg,.jpeg,.png,.docx,.txt";
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
@@ -73,21 +74,14 @@ export default function QuoteBuilder() {
         fileType = file.type;
       }
 
-      const res = await fetch(
-        "https://bottlesandprint.app.n8n.cloud/webhook/quote-builder",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            client_name: clientName.trim(),
-            client_email: clientEmail.trim(),
-            notes_text: notesText.trim(),
-            file_data: fileData,
-            file_name: fileName,
-            file_type: fileType,
-          }),
-        }
-      );
+      const res = await callN8n("quote-builder", {
+        client_name: clientName.trim(),
+        client_email: clientEmail.trim(),
+        notes_text: notesText.trim(),
+        file_data: fileData,
+        file_name: fileName,
+        file_type: fileType,
+      });
 
       if (!res.ok) throw new Error("Webhook error");
 
