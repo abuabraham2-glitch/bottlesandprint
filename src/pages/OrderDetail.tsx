@@ -213,20 +213,16 @@ export default function OrderDetail() {
     }
     setCheckingPaid(true);
     try {
-      const res = await fetch(
-        `https://moneyslate.lovable.app/api/invoice-status?invoice_number=${encodeURIComponent(invNum)}`,
-        { headers: { "X-API-Key": "5ebd79350fd9eba9706751108ab83aec15d1b8d1c9690ba3" } },
-      );
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        toast.error(`Could not check status: ${data.error || res.status}`);
+      const live = await getMoneySlateStatus("invoice", String(invNum));
+      if (!live.found) {
+        toast.error("Could not check status: Invoice not found");
         return;
       }
-      if (data.paid) {
+      if (live.paid) {
         await update({ paid: true });
         toast.success("Money Slate says PAID — marked paid.");
       } else {
-        toast(`Still unpaid in Money Slate (status: ${data.status}).`);
+        toast(`Still unpaid in Money Slate (status: ${live.status}).`);
       }
     } catch (e: any) {
       toast.error(`Status check failed: ${e?.message || "network error"}`);

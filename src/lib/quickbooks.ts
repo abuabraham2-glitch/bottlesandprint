@@ -3,8 +3,33 @@
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 
-const MONEYSLATE_URL = "https://moneyslate.lovable.app/api/command-center";
-const MONEYSLATE_API_KEY = "5ebd79350fd9eba9706751108ab83aec15d1b8d1c9690ba3";
+/** Every Money Slate call goes through the protected money-slate function, which holds the key. */
+async function callMoneySlate(body: Record<string, any>, timeoutMs: number): Promise<{ res: Response; json: any }> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error("Not signed in");
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/money-slate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    let json: any = null;
+    try {
+      json = await res.json();
+    } catch {}
+    return { res, json };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 export async function getNextSequenceNumber(counterName: string): Promise<number | null> {
   try {
@@ -22,19 +47,7 @@ export async function getNextSequenceNumber(counterName: string): Promise<number
 export async function pushToMoneySlate(payload: Record<string, any>, opts?: { quiet?: boolean }): Promise<boolean> {
   const quiet = opts?.quiet === true;
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
-    const res = await fetch(MONEYSLATE_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-API-Key": MONEYSLATE_API_KEY },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
-    let json: any = null;
-    try {
-      json = await res.json();
-    } catch {}
+    const { res, json } = await callMoneySlate(payload, 15000);
     if (res.ok && json && json.success) {
       if (!quiet) toast.success(`Created in Money Slate (${json.invoice_number || json.po_number || "ok"})`);
       return true;
@@ -109,23 +122,28 @@ export interface MoneySlateStatus {
   /** when Money Slate emailed it, or null if it was marked sent by hand */
   sentAt: string | null;
   paid: boolean;
+  /** Money Slate's own word for it, such as "draft" or "sent" */
+  status: string | null;
 }
 
 /** Asks Money Slate about one invoice or vendor PO. Throws when Money Slate cannot be reached. */
 export async function getMoneySlateStatus(kind: "invoice" | "po", number: string): Promise<MoneySlateStatus> {
-  const url = new URL("/api/invoice-status", MONEYSLATE_URL);
-  url.searchParams.set(kind === "invoice" ? "invoice_number" : "po_number", number);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
-  try {
-    const res = await fetch(url, { headers: { "X-API-Key": MONEYSLATE_API_KEY }, signal: controller.signal });
-    if (res.status === 404) return { found: false, sent: false, sentAt: null, paid: false };
-    const json = await res.json();
-    if (!res.ok || !json?.success) throw new Error(json?.error || `Money Slate answered ${res.status}`);
-    return { found: true, sent: !!json.sent, sentAt: json.date_sent || null, paid: !!json.paid };
-  } finally {
-    clearTimeout(timeout);
+  const { res, json } = await callMoneySlate(
+    { action: "status", [kind === "invoice" ? "invoice_number" : "po_number"]: number },
+    12000,
+  );
+  // success === false means Money Slate itself answered. Any other 404 is a broken connection.
+  if (res.status === 404 && json?.success === false) {
+    return { found: false, sent: false, sentAt: null, paid: false, status: null };
   }
+  if (!res.ok || !json?.success) throw new Error(json?.error || `Money Slate answered ${res.status}`);
+  return {
+    found: true,
+    sent: !!json.sent,
+    sentAt: json.date_sent || null,
+    paid: !!json.paid,
+    status: json.status || null,
+  };
 }
 
 export function buildOrderDescription(order: {

@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const session = vi.hoisted(() => vi.fn());
 vi.mock("sonner", () => ({ toast }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { rpc: vi.fn(), from: vi.fn() } }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { rpc: vi.fn(), from: vi.fn(), auth: { getSession: session } } }));
 
 import * as accounting from "@/lib/quickbooks";
 
@@ -13,6 +14,7 @@ beforeEach(() => {
   toast.success.mockClear();
   toast.error.mockClear();
   fetchMock.mockReset();
+  session.mockResolvedValue({ data: { session: { access_token: "user-token" } } });
   vi.stubGlobal("fetch", fetchMock);
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -26,7 +28,10 @@ describe("Money Slate is the only accounting system", () => {
     fetchMock.mockResolvedValue(reply(true, { success: true, invoice_number: "1377" }));
     expect(await accounting.pushToMoneySlate({ action: "create_invoice", invoice_number: "1377" })).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe("https://moneyslate.lovable.app/api/command-center");
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/\/functions\/v1\/money-slate$/);
+    expect(init.headers.Authorization).toBe("Bearer user-token");
+    expect(init.headers["X-API-Key"]).toBeUndefined();
     expect(toast.success).toHaveBeenCalledWith("Created in Money Slate (1377)");
   });
 
@@ -50,5 +55,48 @@ describe("Money Slate is the only accounting system", () => {
     expect(await accounting.pushClientToMoneySlate({ id: "c1", company: "Test Co" })).toBe(false);
     expect(toast.error).toHaveBeenCalledTimes(1);
     expect(toast.error.mock.calls[0][0]).toMatch(/Money Slate did not update/);
+  });
+});
+
+describe("the Money Slate key stays out of the browser", () => {
+  it("sends nothing when signed out", async () => {
+    session.mockResolvedValue({ data: { session: null } });
+    expect(await accounting.pushToMoneySlate({ action: "create_invoice" })).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("is not in any app file, and no app file calls Money Slate directly", () => {
+    const files = import.meta.glob(["/src/**/*.{ts,tsx}", "!/src/test/**"], { query: "?raw", import: "default", eager: true });
+    expect(Object.keys(files).length).toBeGreaterThan(50);
+    const bad = Object.entries(files).filter(([, code]) => /X-API-Key|moneyslate\.lovable\.app\/api/i.test(String(code)));
+    expect(bad.map(([name]) => name)).toEqual([]);
+  });
+});
+
+describe("status checks", () => {
+  const answer = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body });
+
+  it("asks about an invoice and a PO by number", async () => {
+    fetchMock.mockResolvedValue(answer(200, { success: true, sent: true, date_sent: "2026-12-27", paid: false, status: "sent" }));
+    expect(await accounting.getMoneySlateStatus("invoice", "1379")).toEqual({
+      found: true, sent: true, sentAt: "2026-12-27", paid: false, status: "sent",
+    });
+    await accounting.getMoneySlateStatus("po", "1390");
+    expect(fetchMock.mock.calls.map((c) => JSON.parse(c[1].body))).toEqual([
+      { action: "status", invoice_number: "1379" },
+      { action: "status", po_number: "1390" },
+    ]);
+  });
+
+  it("tells a missing invoice apart from a broken connection", async () => {
+    fetchMock.mockResolvedValue(answer(404, { success: false, error: "Invoice not found" }));
+    expect((await accounting.getMoneySlateStatus("invoice", "9")).found).toBe(false);
+    fetchMock.mockResolvedValue(answer(404, { code: "NOT_FOUND", message: "Requested function was not found" }));
+    await expect(accounting.getMoneySlateStatus("invoice", "9")).rejects.toThrow("Money Slate answered 404");
+  });
+
+  it("shows the reason when the key is refused", async () => {
+    fetchMock.mockResolvedValue(answer(502, { success: false, error: "Money Slate refused the key" }));
+    await expect(accounting.getMoneySlateStatus("invoice", "9")).rejects.toThrow("Money Slate refused the key");
   });
 });
