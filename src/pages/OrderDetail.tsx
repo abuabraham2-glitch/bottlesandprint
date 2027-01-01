@@ -61,9 +61,9 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { pushToMoneySlate, getNextSequenceNumber, getMoneySlateStatus } from "@/lib/quickbooks";
+import { pushToMoneySlate, getMoneySlateStatus } from "@/lib/quickbooks";
 import { invoiceLines, vendorPoLines } from "@/lib/moneySlateLines";
-import { docStatus, ordersOnSameInvoice, ordersOnSamePo, stageEmailContact, todayPacific } from "@/lib/orderAccounting";
+import { docStatus, createRequestId, ordersOnSameInvoice, ordersOnSamePo, stageEmailContact, todayPacific } from "@/lib/orderAccounting";
 import { MoneySlateRow } from "@/components/orders/MoneySlateRow";
 import { toast } from "sonner";
 import { useState, useCallback, useEffect, useRef, useMemo } from "react";
@@ -204,33 +204,6 @@ export default function OrderDetail() {
     [id, updateOrder],
   );
 
-  const [checkingPaid, setCheckingPaid] = useState(false);
-  const checkPaidStatus = useCallback(async () => {
-    const invNum = (order as any)?.invoice_num;
-    if (!invNum) {
-      toast.error("No invoice number on this order yet.");
-      return;
-    }
-    setCheckingPaid(true);
-    try {
-      const live = await getMoneySlateStatus("invoice", String(invNum));
-      if (!live.found) {
-        toast.error("Could not check status: Invoice not found");
-        return;
-      }
-      if (live.paid) {
-        await update({ paid: true });
-        toast.success("Money Slate says PAID — marked paid.");
-      } else {
-        toast(`Still unpaid in Money Slate (status: ${live.status}).`);
-      }
-    } catch (e: any) {
-      toast.error(`Status check failed: ${e?.message || "network error"}`);
-    } finally {
-      setCheckingPaid(false);
-    }
-  }, [order, update]);
-
   const relatedOrders = useMemo(() => (order ? ordersOnSamePo(order, allOrders) : []), [order, allOrders]);
 
   const hasRelatedOrders = relatedOrders.length > 0;
@@ -240,21 +213,38 @@ export default function OrderDetail() {
   const poLive = poQuery.isError ? null : poQuery.data;
   const invoiceLive = invoiceQuery.isError ? null : invoiceQuery.data;
 
-  // Copy "sent" and "paid" onto the order. This only ever turns them on, never off.
+  const [checkingPaid, setCheckingPaid] = useState(false);
+  const checkPaidStatus = async () => {
+    setCheckingPaid(true);
+    try {
+      const { data: live, error } = await invoiceQuery.refetch();
+      if (error) toast.error(`Could not check status: ${error.message || "network error"}`);
+      else if (!live?.found) toast.error("Could not check status: Invoice not found");
+      // When it is paid, the code below saves it on the order and says so.
+      else if (!live.paid) toast(`Still unpaid in Money Slate (status: ${live.status}).`);
+    } finally {
+      setCheckingPaid(false);
+    }
+  };
+
+  // Copy "sent" and "paid" onto the order. "Sent" only ever turns on. "Paid" always matches Money Slate,
+  // on or off, because Money Slate is the only place an invoice is marked paid.
   const syncingRef = useRef(false);
   useEffect(() => {
     if (!order || syncingRef.current) return;
     const changes: { id: string; [field: string]: unknown }[] = [];
     if (poLive?.sent && !order.vendor_po_reviewed) changes.push({ id: order.id, vendor_po_reviewed: true });
-    let nowPaid = false;
+    let paidChange: boolean | null = null;
     if (order.invoice_num && invoiceLive) {
       // One invoice can cover several orders.
       for (const o of ordersOnSameInvoice(order, relatedOrders)) {
         const change: { id: string; [field: string]: unknown } = { id: o.id };
         if (invoiceLive.sent && !o.invoice_reviewed) change.invoice_reviewed = true;
-        if (invoiceLive.paid && !o.paid) {
-          change.paid = true;
-          if (o.id === order.id) nowPaid = true;
+        // Turning it off waits for a fresh answer, and never happens when Money Slate does not have the invoice.
+        const turnOff = invoiceLive.found && !invoiceLive.paid && !invoiceQuery.isFetching;
+        if (invoiceLive.paid ? !o.paid : o.paid && turnOff) {
+          change.paid = invoiceLive.paid;
+          if (o.id === order.id) paidChange = invoiceLive.paid;
         }
         if (Object.keys(change).length > 1) changes.push(change);
       }
@@ -264,7 +254,13 @@ export default function OrderDetail() {
     (async () => {
       try {
         for (const change of changes) await updateOrder.mutateAsync(change as any);
-        if (nowPaid) toast.success(`Invoice ${order.invoice_num} is paid in Money Slate, so this order is marked paid.`);
+        if (paidChange === true) {
+          toast.success(`Invoice ${order.invoice_num} is paid in Money Slate, so this order is marked paid.`);
+        } else if (paidChange === false) {
+          toast.warning(`Invoice ${order.invoice_num} is not paid in Money Slate, so this order is marked unpaid.`, {
+            duration: 10000,
+          });
+        }
       } catch (e) {
         console.error("Could not save the Money Slate status:", e);
       } finally {
@@ -272,7 +268,7 @@ export default function OrderDetail() {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [order, relatedOrders, poLive, invoiceLive]);
+  }, [order, relatedOrders, poLive, invoiceLive, invoiceQuery.isFetching]);
 
   if (isLoading || !order) return <div className="p-8 text-muted-foreground">Loading...</div>;
 
@@ -380,11 +376,16 @@ export default function OrderDetail() {
     }
   };
 
-  // The number is only saved here once Money Slate confirms it.
-  const notConfirmed = (what: string, num: string, field: string) =>
+  // Money Slate makes the number. It is only saved here once Money Slate confirms it.
+  const notConfirmed = (what: string) =>
+    toast.error(`${what} was not confirmed. Click the button again. It is safe and will not make a second one.`, {
+      duration: 15000,
+    });
+
+  const notSavedHere = (what: string, num: string) =>
     toast.error(
-      `${what} ${num} was not confirmed. Look for it in Money Slate. If it is there, type ${num} in "${field}" here. If not, try again.`,
-      { duration: 15000 },
+      `${what} ${num} is in Money Slate, but the number could not be saved here. Click the button again. It will not make a second one.`,
+      { duration: 20000 },
     );
 
   const createVendorPo = () =>
@@ -394,26 +395,26 @@ export default function OrderDetail() {
         toast.error(priced.problem);
         return;
       }
-      const seqNum = await getNextSequenceNumber("vendor_po");
-      if (seqNum === null) {
-        toast.error("Could not generate a PO number. Try again.");
-        return;
-      }
-      const num = seqNum.toString();
-      const sent = await pushToMoneySlate({
+      const made = await pushToMoneySlate({
         action: "create_vendor_po",
         vendor_external_id: "arco",
         client_company_name: order.clients?.company || "",
-        internal_po_number: num,
+        request_id: createRequestId("po", [order.id], order.vendor_po),
         expected_delivery_date: null,
         items: toPushItems(orderItems),
         lines: priced.lines,
       });
-      if (!sent) {
-        notConfirmed("Vendor PO", num, "Vendor PO");
+      if (!made?.number) {
+        notConfirmed("Vendor PO");
         return;
       }
-      await update({ vendor_po: num, vendor_po_reviewed: false });
+      try {
+        await update({ vendor_po: made.number, vendor_po_reviewed: false });
+      } catch (e) {
+        console.error("Could not save the PO number:", e);
+        notSavedHere("Vendor PO", made.number);
+        return;
+      }
       if (priced.needsPrice) {
         toast.warning("No print price on file for this job, so Print is $0. Fill it in on the draft.");
       }
@@ -444,28 +445,41 @@ export default function OrderDetail() {
         toast.error(priced.problem);
         return;
       }
-      const seqNum = await getNextSequenceNumber("invoice");
-      if (seqNum === null) {
-        toast.error("Could not generate an invoice number. Try again.");
-        return;
-      }
-      const num = seqNum.toString();
-      const sent = await pushToMoneySlate({
+      const made = await pushToMoneySlate({
         action: "create_invoice",
         client_external_id: order.clients?.id || "",
         client_po_number: order.client_po || "",
-        invoice_number: num,
+        request_id: createRequestId("invoice", invoiceGroup.map((o) => o.id), order.invoice_num),
         due_date: null,
         payment_terms: null,
         items: toPushItems(items),
         lines: priced.lines,
       });
-      if (!sent) {
-        notConfirmed("Invoice", num, "Invoice #");
+      if (!made?.number) {
+        notConfirmed("Invoice");
         return;
       }
+      const num = made.number;
+      // Keep going if one order fails, so as many as possible get the number.
+      const missed: string[] = [];
       for (const o of invoiceGroup) {
-        await updateOrder.mutateAsync({ id: o.id, invoiced: true, invoice_num: num, invoice_reviewed: false } as any);
+        try {
+          await updateOrder.mutateAsync({ id: o.id, invoiced: true, invoice_num: num, invoice_reviewed: false } as any);
+        } catch (e) {
+          console.error("Could not save the invoice number:", e);
+          missed.push(o.item_name);
+        }
+      }
+      if (missed.length === invoiceGroup.length) {
+        notSavedHere("Invoice", num);
+        return;
+      }
+      if (missed.length > 0) {
+        // The group is split now, so clicking Create on a missed order WOULD make a second invoice.
+        toast.error(
+          `Invoice ${num} was made, but the number was not saved on: ${missed.join(", ")}. Open each one and type ${num} in "Invoice #". Do not click Create Invoice there.`,
+          { duration: Infinity, closeButton: true },
+        );
       }
       if (priced.needsPrice) {
         toast.warning("No print price on file for this job, so Print is $0. Fill it in on the draft.");
@@ -1020,6 +1034,8 @@ export default function OrderDetail() {
               <div className="flex items-center gap-2">
                 {(order as any).paid ? (
                   <span className="text-xs font-semibold text-green-600">PAID</span>
+                ) : !order.invoice_num ? (
+                  <span className="text-xs text-muted-foreground">UNPAID — no invoice yet</span>
                 ) : (
                   <button
                     type="button"
@@ -1030,7 +1046,6 @@ export default function OrderDetail() {
                     {checkingPaid ? "Checking…" : "UNPAID — check"}
                   </button>
                 )}
-                <Checkbox checked={(order as any).paid || false} onCheckedChange={(v) => update({ paid: !!v })} />
               </div>
             </div>
           </div>
@@ -1406,7 +1421,8 @@ export default function OrderDetail() {
               <br />
               <br />
               Use this for Net 30 terms or trusted-client rush orders. The order will move to Ship with Paid still
-              marked No — tick the Paid checkbox later when payment actually arrives.
+              marked No. When the payment arrives, mark the invoice paid in Money Slate. This order will show it the next
+              time you open it.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

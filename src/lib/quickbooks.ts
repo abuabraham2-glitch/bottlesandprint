@@ -44,21 +44,41 @@ export async function getNextSequenceNumber(counterName: string): Promise<number
   }
 }
 
-export async function pushToMoneySlate(payload: Record<string, any>, opts?: { quiet?: boolean }): Promise<boolean> {
+export interface PushResult {
+  /** the invoice or PO number Money Slate gave it. null for a client save. */
+  number: string | null;
+  /** true = an earlier click already made this one, so no second one was made */
+  existing: boolean;
+}
+
+/** Sends one thing to Money Slate. Returns null when Money Slate did not confirm it. */
+export async function pushToMoneySlate(
+  payload: Record<string, any>,
+  opts?: { quiet?: boolean },
+): Promise<PushResult | null> {
   const quiet = opts?.quiet === true;
   try {
     const { res, json } = await callMoneySlate(payload, 15000);
     if (res.ok && json && json.success) {
-      if (!quiet) toast.success(`Created in Money Slate (${json.invoice_number || json.po_number || "ok"})`);
-      return true;
+      const number = json.invoice_number || json.po_number || null;
+      const existing = json.existing === true;
+      if (!quiet && existing) {
+        toast.warning(
+          `Money Slate already had this one (${number}), so no second one was made. Check its lines if the order changed since.`,
+          { duration: 12000 },
+        );
+      } else if (!quiet) {
+        toast.success(`Created in Money Slate (${number || "ok"})`);
+      }
+      return { number: number === null ? null : String(number), existing };
     }
     if (!quiet) toast.error(`Money Slate push failed: ${(json && json.error) || res.status}`);
     console.error("Money Slate push failed:", { status: res.status, body: json });
-    return false;
+    return null;
   } catch (err) {
     if (!quiet) toast.error("Money Slate push failed (network).");
     console.error("Money Slate network error:", err);
-    return false;
+    return null;
   }
 }
 
@@ -81,7 +101,7 @@ export async function pushClientToMoneySlate(client: {
   ap_phone?: string | null;
   archived?: boolean | null;
 }) {
-  const ok = await pushToMoneySlate(
+  const saved = await pushToMoneySlate(
     {
       action: "create_customer",
       external_id: client.id,
@@ -111,8 +131,8 @@ export async function pushClientToMoneySlate(client: {
     { quiet: true },
   );
   // Success stays silent. A failure must be visible, because nothing else holds a copy.
-  if (!ok) toast.error("Client saved here, but Money Slate did not update. Open the client and save it again.");
-  return ok;
+  if (!saved) toast.error("Client saved here, but Money Slate did not update. Open the client and save it again.");
+  return saved !== null;
 }
 
 export interface MoneySlateStatus {

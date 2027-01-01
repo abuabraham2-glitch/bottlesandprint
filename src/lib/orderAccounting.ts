@@ -29,6 +29,15 @@ export function ordersOnSameInvoice(order: Order, related: Order[]): Order[] {
   ];
 }
 
+/**
+ * Names one click on Create, so Money Slate can tell a retry from a new document.
+ * The same orders with the same current number always give the same name, even after a page refresh.
+ * "Create again" has the current number in it, so it makes a new one.
+ */
+export function createRequestId(kind: "invoice" | "po", orderIds: string[], currentNumber: string | null | undefined): string {
+  return `${kind}:${[...orderIds].sort().join(",")}:after:${currentNumber?.trim() || "none"}`;
+}
+
 export interface DocStatus {
   text: string;
   tone: "none" | "waiting" | "done";

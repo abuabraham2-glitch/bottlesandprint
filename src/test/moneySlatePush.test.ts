@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 const session = vi.hoisted(() => vi.fn());
 vi.mock("sonner", () => ({ toast }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { rpc: vi.fn(), from: vi.fn(), auth: { getSession: session } } }));
@@ -13,6 +13,7 @@ const fetchMock = vi.fn();
 beforeEach(() => {
   toast.success.mockClear();
   toast.error.mockClear();
+  toast.warning.mockClear();
   fetchMock.mockReset();
   session.mockResolvedValue({ data: { session: { access_token: "user-token" } } });
   vi.stubGlobal("fetch", fetchMock);
@@ -25,8 +26,11 @@ describe("Money Slate is the only accounting system", () => {
   });
 
   it("sends an invoice once, to Money Slate only", async () => {
-    fetchMock.mockResolvedValue(reply(true, { success: true, invoice_number: "1377" }));
-    expect(await accounting.pushToMoneySlate({ action: "create_invoice", invoice_number: "1377" })).toBe(true);
+    fetchMock.mockResolvedValue(reply(true, { success: true, invoice_number: "1377", existing: false }));
+    expect(await accounting.pushToMoneySlate({ action: "create_invoice", request_id: "r1" })).toEqual({
+      number: "1377",
+      existing: false,
+    });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toMatch(/\/functions\/v1\/money-slate$/);
@@ -35,9 +39,19 @@ describe("Money Slate is the only accounting system", () => {
     expect(toast.success).toHaveBeenCalledWith("Created in Money Slate (1377)");
   });
 
+  it("says so when an earlier click already made it", async () => {
+    fetchMock.mockResolvedValue(reply(true, { success: true, po_number: "1391", existing: true }));
+    expect(await accounting.pushToMoneySlate({ action: "create_vendor_po", request_id: "r1" })).toEqual({
+      number: "1391",
+      existing: true,
+    });
+    expect(toast.warning.mock.calls[0][0]).toMatch(/already had this one \(1391\)/);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
   it("shows an error when a push fails", async () => {
     fetchMock.mockResolvedValue(reply(false, { error: "Client not found" }));
-    expect(await accounting.pushToMoneySlate({ action: "create_invoice" })).toBe(false);
+    expect(await accounting.pushToMoneySlate({ action: "create_invoice" })).toBeNull();
     expect(toast.error).toHaveBeenCalledWith("Money Slate push failed: Client not found");
   });
 
@@ -61,7 +75,7 @@ describe("Money Slate is the only accounting system", () => {
 describe("the Money Slate key stays out of the browser", () => {
   it("sends nothing when signed out", async () => {
     session.mockResolvedValue({ data: { session: null } });
-    expect(await accounting.pushToMoneySlate({ action: "create_invoice" })).toBe(false);
+    expect(await accounting.pushToMoneySlate({ action: "create_invoice" })).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

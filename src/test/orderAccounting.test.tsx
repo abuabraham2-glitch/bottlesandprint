@@ -8,7 +8,7 @@ const h = vi.hoisted(() => ({
   items: [] as any[],
   updates: [] as any[],
   push: vi.fn(),
-  seq: vi.fn(),
+  failOn: [] as string[],
   status: vi.fn(),
   email: vi.fn(),
   lastRun: vi.fn(),
@@ -27,7 +27,7 @@ vi.mock("@/integrations/supabase/client", () => ({
     }),
   },
 }));
-vi.mock("@/lib/quickbooks", () => ({ pushToMoneySlate: h.push, getNextSequenceNumber: h.seq, getMoneySlateStatus: h.status }));
+vi.mock("@/lib/quickbooks", () => ({ pushToMoneySlate: h.push, getMoneySlateStatus: h.status }));
 vi.mock("@/lib/emailData", () => ({
   sendStageEmail: h.email,
   getCompletedStageEmail: (name: string) => ({ subject: "Complete", body: name }),
@@ -40,7 +40,11 @@ vi.mock("@/lib/data", () => {
     useOrders: () => ({ data: h.orders }),
     useOrderItems: (id: string) => ({ data: h.items.filter((i) => i.order_id === id) }),
     useOrderDocuments: () => ({ data: [] }),
-    useUpdateOrder: () => ({ mutateAsync: async (u: any) => void h.updates.push(u) }),
+    useUpdateOrder: () => ({ mutateAsync: async (u: any) => {
+        if (h.failOn.includes(u.id)) throw new Error("not saved");
+        h.updates.push(u);
+      },
+    }),
     useUploadDocument: idle,
     useArchiveOrder: idle,
     useRenameDocument: idle,
@@ -55,7 +59,7 @@ vi.mock("@/lib/data", () => {
 });
 
 import OrderDetail from "@/pages/OrderDetail";
-import { docStatus, ordersOnSameInvoice, ordersOnSamePo, stageEmailContact, todayPacific } from "@/lib/orderAccounting";
+import { createRequestId, docStatus, ordersOnSameInvoice, ordersOnSamePo, stageEmailContact, todayPacific } from "@/lib/orderAccounting";
 
 const client = { id: "c1", company: "Test Co", orders_email: "orders@test.co", orders_contact_name: "Olive" };
 const order = (over: any = {}) => ({
@@ -83,8 +87,8 @@ beforeEach(() => {
   h.orders = [order()];
   h.items = [item("o1")];
   h.updates = [];
-  h.push.mockResolvedValue(true);
-  h.seq.mockResolvedValue(1379);
+  h.failOn = [];
+  h.push.mockResolvedValue({ number: "1379", existing: false });
   h.email.mockResolvedValue(undefined);
   h.status.mockResolvedValue(live());
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -102,7 +106,8 @@ describe("one button for the invoice and the vendor PO", () => {
     fireEvent.click(screen.getAllByRole("button", { name: /Creating|Create Invoice/ })[0]);
     await waitFor(() => expect(h.updates).toHaveLength(1));
     expect(h.push).toHaveBeenCalledTimes(1);
-    expect(h.push.mock.calls[0][0]).toMatchObject({ action: "create_invoice", client_external_id: "c1", invoice_number: "1379" });
+    expect(h.push.mock.calls[0][0]).toMatchObject({ action: "create_invoice", client_external_id: "c1", request_id: "invoice:o1:after:none" });
+    expect(h.push.mock.calls[0][0]).not.toHaveProperty("invoice_number"); // Money Slate makes the number
     expect(h.push.mock.calls[0][0].lines).toEqual([
       { product: "Print", item_index: 0, quantity: 50, rate: 6.5 },
       { product: "Film", quantity: 1, rate: 75 },
@@ -112,11 +117,11 @@ describe("one button for the invoice and the vendor PO", () => {
   });
 
   it("does not claim an invoice exists when Money Slate did not confirm it", async () => {
-    h.push.mockResolvedValue(false);
+    h.push.mockResolvedValue(null);
     open();
     fireEvent.click(button("Create Invoice"));
     await waitFor(() => expect(h.toast.error).toHaveBeenCalled());
-    expect(h.toast.error.mock.calls[0][0]).toMatch(/Invoice 1379 was not confirmed/);
+    expect(h.toast.error.mock.calls[0][0]).toMatch(/Invoice was not confirmed.*will not make a second one/);
     expect(h.updates).toEqual([]);
   });
 
@@ -130,7 +135,35 @@ describe("one button for the invoice and the vendor PO", () => {
     expect(h.push).not.toHaveBeenCalled();
     fireEvent.click(button("Create a new one"));
     await waitFor(() => expect(h.updates).toEqual([{ id: "o1", vendor_po: "1379", vendor_po_reviewed: false }]));
-    expect(h.push.mock.calls[0][0]).toMatchObject({ action: "create_vendor_po", internal_po_number: "1379" });
+    expect(h.push.mock.calls[0][0]).toMatchObject({ action: "create_vendor_po", request_id: "po:o1:after:1389" });
+    expect(h.push.mock.calls[0][0]).not.toHaveProperty("internal_po_number");
+  });
+
+  it("sends the same request again after a lost reply, even after a page refresh", async () => {
+    h.push.mockResolvedValueOnce(null);
+    const view = open();
+    fireEvent.click(button("Create Vendor PO"));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledTimes(1));
+    view.unmount();
+    h.push.mockResolvedValueOnce({ number: "1392", existing: true });
+    open();
+    fireEvent.click(button("Create Vendor PO"));
+    await waitFor(() => expect(h.updates).toEqual([{ id: "o1", vendor_po: "1392", vendor_po_reviewed: false }]));
+    expect(h.push.mock.calls[1][0].request_id).toBe(h.push.mock.calls[0][0].request_id);
+  });
+
+  it("says the number exists when it could not be saved here", async () => {
+    h.failOn = ["o1"];
+    open();
+    fireEvent.click(button("Create Vendor PO"));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledTimes(1));
+    expect(h.toast.error.mock.calls[0][0]).toMatch(/Vendor PO 1379 is in Money Slate.*will not make a second one/);
+  });
+
+  it("names a request by its orders and current number", () => {
+    expect(createRequestId("invoice", ["b", "a"], null)).toBe("invoice:a,b:after:none");
+    expect(createRequestId("invoice", ["a", "b"], "")).toBe("invoice:a,b:after:none");
+    expect(createRequestId("invoice", ["a", "b"], "1379")).toBe("invoice:a,b:after:1379");
   });
 });
 
@@ -152,6 +185,16 @@ describe("orders that share a client PO", () => {
     expect(h.push).toHaveBeenCalledTimes(1);
     expect(h.push.mock.calls[0][0].items.map((i: any) => i.item_name)).toEqual(["Mist", "Balm"]);
     expect(h.updates.map((u) => [u.id, u.invoice_num])).toEqual([["o1", "1379"], ["o2", "1379"]]);
+    expect(h.push.mock.calls[0][0].request_id).toBe("invoice:o1,o2:after:none");
+  });
+
+  it("names the order that missed the number, and still saves the others", async () => {
+    h.failOn = ["o1"];
+    open();
+    fireEvent.click(button("Create Combined Invoice"));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledTimes(1));
+    expect(h.updates.map((u) => u.id)).toEqual(["o2"]);
+    expect(h.toast.error.mock.calls[0][0]).toMatch(/Invoice 1379 was made.*not saved on: Mist\..*type 1379/);
   });
 
   it("stops if one of the orders has no items", async () => {
@@ -236,8 +279,8 @@ describe("sent status from Money Slate", () => {
     await waitFor(() => expect(h.updates.map((u) => u.stage ?? u.vendor_po_reviewed)).toEqual([true, "wip"]));
   });
 
-  it("never turns sent or paid back off", async () => {
-    h.orders = [order({ vendor_po: "1", vendor_po_reviewed: true, invoice_num: "2", invoice_reviewed: true, paid: true })];
+  it("never turns sent back off", async () => {
+    h.orders = [order({ vendor_po: "1", vendor_po_reviewed: true, invoice_num: "2", invoice_reviewed: true })];
     open();
     await waitFor(() => expect(h.status).toHaveBeenCalledTimes(2));
     await new Promise((r) => setTimeout(r, 30));
@@ -250,6 +293,77 @@ describe("sent status from Money Slate", () => {
     expect(docStatus("1", false, undefined).text).toBe("Checking…");
     expect(docStatus("1", false, live({ found: false })).text).toBe("Not found in Money Slate");
     expect(docStatus("1", false, live({ sent: true })).text).toBe("Sent");
+  });
+});
+
+describe("paid always follows Money Slate", () => {
+  const paidOrder = (over: any = {}) => order({ invoice_num: "1380", invoice_reviewed: true, ...over });
+  const settle = () => new Promise((r) => setTimeout(r, 40));
+
+  it("cannot be ticked by hand", async () => {
+    h.orders = [paidOrder()];
+    open();
+    const row = (await screen.findByRole("button", { name: "UNPAID — check" })).parentElement!;
+    expect(row.querySelector('[role="checkbox"]')).toBeNull();
+  });
+
+  it("offers nothing to check before there is an invoice", () => {
+    open();
+    expect(screen.getByText("UNPAID — no invoice yet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "UNPAID — check" })).toBeNull();
+  });
+
+  it("says still unpaid when the red words are clicked, and changes nothing", async () => {
+    h.orders = [paidOrder()];
+    h.status.mockResolvedValue(live({ status: "draft" }));
+    open();
+    await screen.findByText("Marked done");
+    fireEvent.click(button("UNPAID — check"));
+    await waitFor(() => expect(h.toast).toHaveBeenCalledWith("Still unpaid in Money Slate (status: draft)."));
+    expect(h.updates).toEqual([]);
+  });
+
+  it("turns on when the red words find it paid, and says so once", async () => {
+    h.orders = [paidOrder()];
+    open();
+    await screen.findByText("Marked done");
+    h.status.mockResolvedValue(live({ sent: true, paid: true, status: "paid" }));
+    fireEvent.click(button("UNPAID — check"));
+    await waitFor(() => expect(h.updates).toEqual([{ id: "o1", paid: true }]));
+    expect(h.toast.success).toHaveBeenCalledTimes(1);
+  });
+
+  it("turns off, with a message, when Money Slate says it is not paid", async () => {
+    h.orders = [paidOrder({ paid: true })];
+    open();
+    await waitFor(() => expect(h.updates).toEqual([{ id: "o1", paid: false }]));
+    expect(h.toast.warning.mock.calls[0][0]).toBe("Invoice 1380 is not paid in Money Slate, so this order is marked unpaid.");
+  });
+
+  it("is left alone when Money Slate is down, has no such invoice, or there is no invoice number", async () => {
+    h.orders = [paidOrder({ paid: true })];
+    h.status.mockRejectedValue(new Error("down"));
+    let view = open();
+    await settle();
+    view.unmount();
+    h.status.mockResolvedValue(live({ found: false }));
+    view = open();
+    await settle();
+    view.unmount();
+    h.orders = [order({ paid: true })];
+    open();
+    await settle();
+    expect(screen.getByText("PAID")).toBeInTheDocument();
+    expect(h.updates).toEqual([]);
+  });
+
+  it("shows the reason when the check fails", async () => {
+    h.orders = [paidOrder()];
+    h.status.mockRejectedValue(new Error("Money Slate refused the key"));
+    open();
+    await screen.findByText("Marked done");
+    fireEvent.click(button("UNPAID — check"));
+    await waitFor(() => expect(h.toast.error).toHaveBeenCalledWith("Could not check status: Money Slate refused the key"));
   });
 });
 
@@ -266,6 +380,7 @@ describe("stage emails", () => {
 
   it("are not sent again when an order is moved back", async () => {
     h.orders = [order({ stage: "to_ship", paid: true, invoice_num: "1379", invoice_reviewed: true })];
+    h.status.mockResolvedValue(live({ sent: true, paid: true }));
     open();
     fireEvent.click(button("Move Back"));
     fireEvent.click(await screen.findByRole("combobox"));
